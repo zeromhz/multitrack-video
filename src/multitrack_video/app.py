@@ -30,6 +30,13 @@ def looks_like_permission_error(text: str) -> bool:
     return any(hint in low for hint in _PERMISSION_HINTS)
 
 
+def status_label(cam) -> str:
+    """Status text for a camera row: 'disabled' overrides the recording status."""
+    if not cam.enabled:
+        return "disabled"
+    return _STATUS_LABEL[cam.status]
+
+
 class MultitrackApp(App):
     CSS = """
     #status { height: 1; color: $text-muted; }
@@ -117,10 +124,9 @@ class MultitrackApp(App):
             elapsed = f"{elapsed_s:.0f}s" if elapsed_s is not None else "-"
             resolution = str(cam.resolution) if cam.resolution else "default"
             file_cell = Path(cam.last_output).name if cam.last_output else "-"
-            label = _STATUS_LABEL[cam.status]
-            if not cam.enabled:
-                label = f"[disabled] {label}"
-            table.add_row(name, label, elapsed, resolution, file_cell, key=name)
+            table.add_row(
+                name, status_label(cam), elapsed, resolution, file_cell, key=name
+            )
         self._restore_cursor(table)
 
     def _restore_cursor(self, table: DataTable) -> None:

@@ -15,6 +15,21 @@ def test_resolution_options_empty_modes():
     assert options == [("Default (camera native)", None)]
 
 
+def test_status_label_disabled_overrides_status():
+    from multitrack_video.app import status_label
+
+    cam = CameraState(name="Cam", enabled=False, status=RecordingStatus.IDLE)
+    assert status_label(cam) == "disabled"
+
+
+def test_status_label_enabled_uses_recording_status():
+    from multitrack_video.app import status_label
+    from multitrack_video.models import RecordingStatus as RS
+
+    assert status_label(CameraState(name="Cam", status=RS.IDLE)) == "idle"
+    assert "REC" in status_label(CameraState(name="Cam", status=RS.RECORDING))
+
+
 import asyncio
 import sys
 from pathlib import Path
