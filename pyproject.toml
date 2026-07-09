@@ -3,7 +3,7 @@ name = "multitrack-video"
 version = "0.1.0"
 description = "Record H.264 video from multiple cameras at once."
 requires-python = ">=3.11"
-dependencies = ["textual>=0.60"]
+dependencies = ["textual>=8.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]

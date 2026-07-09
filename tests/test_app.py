@@ -53,3 +53,27 @@ async def test_app_start_key_records_selected(tmp_path):
         await pilot.press("x")
         await asyncio.sleep(0.1)
         assert app.manager.cameras["Cam A"].status is RecordingStatus.IDLE
+
+
+from multitrack_video.app import looks_like_permission_error
+
+
+def test_permission_error_detection():
+    assert looks_like_permission_error("Camera access was denied by the user")
+    assert looks_like_permission_error("Operation not permitted")
+    assert not looks_like_permission_error("Input/output error (device busy)")
+
+
+async def test_selection_survives_table_refresh(tmp_path):
+    app = make_app(tmp_path)
+    async with app.run_test() as pilot:
+        await asyncio.sleep(0.1)
+        await pilot.press("down")     # select the 2nd camera (Cam B)
+        await asyncio.sleep(0.7)       # wait past a 0.5s refresh cycle
+        assert app.selected_camera == "Cam B"
+        await pilot.press("s")
+        await asyncio.sleep(0.1)
+        assert app.manager.cameras["Cam B"].status is RecordingStatus.RECORDING
+        assert app.manager.cameras["Cam A"].status is RecordingStatus.IDLE
+        await pilot.press("x")
+        await asyncio.sleep(0.1)

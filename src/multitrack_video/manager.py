@@ -92,6 +92,7 @@ class RecordingManager:
         await recorder.start()
         if self.cameras.get(name) is not cam or not cam.enabled:
             # camera removed/disabled during startup — don't orphan the recorder
+            self._spawn(recorder.wait_exit())
             await recorder.stop()
             return
 
@@ -110,6 +111,10 @@ class RecordingManager:
                 cam.last_error = recorder.error
         self._recorders.pop(name, None)
         self._watchers.pop(name, None)
+
+    def elapsed(self, name: str) -> float | None:
+        recorder = self._recorders.get(name)
+        return recorder.elapsed() if recorder is not None else None
 
     async def _stop_instance(self, name: str, recorder: Recorder) -> None:
         # Only stop if this exact recorder is still the active one for the camera,

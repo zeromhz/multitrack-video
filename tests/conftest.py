@@ -1,18 +1,5 @@
-import sys
-from pathlib import Path
-
-import pytest
-
 from multitrack_video.models import Device, DeviceKind, Resolution
 from multitrack_video.backends.base import CaptureBackend
-
-FAKE_FFMPEG = str(Path(__file__).parent / "fake_ffmpeg.py")
-
-
-@pytest.fixture
-def fake_ffmpeg() -> list[str]:
-    """Command prefix that runs the fake ffmpeg via the current interpreter."""
-    return [sys.executable, FAKE_FFMPEG]
 
 
 class FakeBackend(CaptureBackend):
@@ -45,8 +32,3 @@ class FakeBackend(CaptureBackend):
         # Emit harmless placeholder args; fake ffmpeg ignores everything but
         # the output path (the last argv element added by assemble_command).
         return ["-fakeinput", str(video.index)]
-
-
-@pytest.fixture
-def fake_backend() -> FakeBackend:
-    return FakeBackend()

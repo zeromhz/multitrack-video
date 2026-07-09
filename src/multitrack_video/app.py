@@ -19,6 +19,16 @@ _STATUS_LABEL = {
     RecordingStatus.DISCONNECTED: "disconnected",
 }
 
+_PERMISSION_HINTS = (
+    "permission", "not authorized", "denied",
+    "operation not permitted", "abort() called", "tcc",
+)
+
+
+def looks_like_permission_error(text: str) -> bool:
+    low = text.lower()
+    return any(hint in low for hint in _PERMISSION_HINTS)
+
 
 class MultitrackApp(App):
     CSS = """
@@ -66,17 +76,24 @@ class MultitrackApp(App):
         )
         self.run_worker(self.monitor.run(), exclusive=False, name="monitor")
         self.set_interval(0.5, self._refresh_table)
+        self.query_one("#cameras", DataTable).focus()
 
     # -- monitor callbacks ----------------------------------------------------
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.row_key is not None and event.row_key.value is not None:
+            self.selected_camera = event.row_key.value
 
     def _on_camera_added(self, name: str) -> None:
         self.manager.add_camera(name)
         if self.selected_camera is None:
             self.selected_camera = name
+        self._refresh_table()
         self._set_status(f"Connected: {name}")
 
     def _on_camera_removed(self, name: str) -> None:
         self.manager.remove_camera(name)
+        self._refresh_table()
         self._set_status(f"Disconnected: {name}")
 
     # -- rendering ------------------------------------------------------------
@@ -84,33 +101,57 @@ class MultitrackApp(App):
     def _refresh_table(self) -> None:
         table = self.query_one("#cameras", DataTable)
         table.clear()
-        if not self.manager.cameras:
-            self._set_status(
-                "No cameras detected. If this persists, grant Camera & Microphone "
-                "access in System Settings → Privacy & Security, then relaunch."
-            )
-        for name, cam in self.manager.cameras.items():
-            recorder = self.manager._recorders.get(name)
-            elapsed = f"{recorder.elapsed():.0f}s" if recorder else "-"
+        cameras = self.manager.cameras
+        self._update_hint(cameras)
+        for name, cam in cameras.items():
+            elapsed_s = self.manager.elapsed(name)
+            elapsed = f"{elapsed_s:.0f}s" if elapsed_s is not None else "-"
             resolution = str(cam.resolution) if cam.resolution else "default"
             file_cell = Path(cam.last_output).name if cam.last_output else "-"
             label = _STATUS_LABEL[cam.status]
             if not cam.enabled:
                 label = f"[disabled] {label}"
             table.add_row(name, label, elapsed, resolution, file_cell, key=name)
+        self._restore_cursor(table)
+
+    def _restore_cursor(self, table: DataTable) -> None:
+        name = self.selected_camera
+        if name is not None and name in self.manager.cameras:
+            try:
+                table.move_cursor(row=table.get_row_index(name))
+            except Exception:
+                pass
+
+    def _update_hint(self, cameras) -> None:
+        # Only override the status line for empty/error states; otherwise leave
+        # connect/disconnect messages in place.
+        if not cameras:
+            self._set_status(
+                "No cameras detected. If this persists, grant Camera & Microphone "
+                "access in System Settings → Privacy & Security, then relaunch."
+            )
+            return
+        for name, cam in cameras.items():
+            if cam.status is RecordingStatus.ERROR and cam.last_error:
+                if looks_like_permission_error(cam.last_error):
+                    self._set_status(
+                        f"{name}: camera/microphone access denied — grant it in "
+                        "System Settings → Privacy & Security, then retry."
+                    )
+                else:
+                    last_line = cam.last_error.splitlines()[-1][:80]
+                    self._set_status(f"{name}: recording error — {last_line}")
+                return
 
     def _set_status(self, message: str) -> None:
         self.query_one("#status", Static).update(message)
 
     def _current_camera(self) -> str | None:
-        table = self.query_one("#cameras", DataTable)
-        if table.row_count and table.cursor_row is not None:
-            try:
-                row_key = table.coordinate_to_cell_key((table.cursor_row, 0)).row_key
-                return row_key.value
-            except Exception:
-                pass
-        return self.selected_camera
+        name = self.selected_camera
+        if name is not None and name in self.manager.cameras:
+            return name
+        cameras = list(self.manager.cameras)
+        return cameras[0] if cameras else None
 
     # -- actions --------------------------------------------------------------
 
