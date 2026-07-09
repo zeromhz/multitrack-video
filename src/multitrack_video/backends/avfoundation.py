@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import re
+import subprocess
+from collections.abc import Callable
 
 from ..models import Device, DeviceKind, Resolution
+from .base import CaptureBackend
+
+FFMPEG = "ffmpeg"
 
 _LINE = re.compile(r"\[(\d+)\]\s+(.+?)\s*$")
 
@@ -51,3 +56,47 @@ def match_audio_by_name(
         if camera_name in device.name or device.name in camera_name:
             return device
     return None
+
+
+def _default_runner(args: list[str]) -> str:
+    proc = subprocess.run(
+        [FFMPEG, *args], capture_output=True, text=True, check=False
+    )
+    return proc.stderr
+
+
+class AVFoundationBackend(CaptureBackend):
+    name = "avfoundation"
+    default_framerate = 30
+
+    def __init__(self, runner: Callable[[list[str]], str] = _default_runner) -> None:
+        self._runner = runner
+
+    def list_devices(self) -> list[Device]:
+        stderr = self._runner(["-f", "avfoundation", "-list_devices", "true", "-i", ""])
+        return parse_device_list(stderr)
+
+    def match_audio(
+        self, camera_name: str, audio_devices: list[Device]
+    ) -> Device | None:
+        return match_audio_by_name(camera_name, audio_devices)
+
+    def probe_supported_modes(self, camera: Device) -> list[Resolution]:
+        stderr = self._runner(
+            ["-f", "avfoundation", "-video_size", "1x1", "-i", str(camera.index)]
+        )
+        return parse_supported_modes(stderr)
+
+    def build_input_args(
+        self,
+        video: Device,
+        audio: Device | None,
+        resolution: Resolution | None,
+        framerate: int,
+    ) -> list[str]:
+        address = str(video.index) if audio is None else f"{video.index}:{audio.index}"
+        args = ["-f", "avfoundation", "-framerate", str(framerate)]
+        if resolution is not None:
+            args += ["-video_size", str(resolution)]
+        args += ["-i", address]
+        return args
