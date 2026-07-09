@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Post-implementation note (2026-07-09):** Two hardening changes were made during review that diverge from the sketches below. (1) **Task 9 `Recorder`** gained an `asyncio.Event` (`_started`) that `wait_exit()` awaits before touching `self._proc`, so creating the watcher task before `start()` completes is race-free — the code block in Task 9 has been updated to match. (2) **Task 12 `RecordingManager`** was hardened against three async races found in review: `start_camera` re-validates camera identity/enabled across both `await` points (no orphaned recorders when a device is removed mid-start); `remove_camera` preserves a crashed camera as `DISCONNECTED` instead of dropping its diagnostic; detached stops are made identity-safe; background tasks are tracked; and `stop_all` stops recorders in parallel. The shipped `manager.py` is the source of truth for those methods; the Task 12 sketch below shows the original, simpler form.
+
 **Goal:** Build a macOS full-screen TUI that records H.264/CRF-18 video (plus matched AAC audio) to MKV from multiple cameras at once, with live connect/disconnect handling and per-camera start/stop, enable/disable, and resolution selection.
 
 **Architecture:** Python + Textual TUI. All platform/ffmpeg-input specifics live behind a `CaptureBackend` interface (`AVFoundationBackend` is the only v1 implementation). A `DeviceMonitor` polls the backend and emits add/remove events; a `RecordingManager` owns per-camera state and one `Recorder` (ffmpeg subprocess) per active recording; the Textual `App` renders a live table and dispatches key commands. Pure logic (parsers, diffing, command building, naming) is unit-tested; subprocess/UI behavior is tested against a fake-ffmpeg stub and an injectable fake backend — no real hardware needed.
@@ -1190,6 +1192,7 @@ class Recorder:
         self._proc: asyncio.subprocess.Process | None = None
         self._start: float | None = None
         self._stopping = False
+        self._started = asyncio.Event()
 
     async def start(self) -> None:
         self._proc = await asyncio.create_subprocess_exec(
@@ -1197,8 +1200,10 @@ class Recorder:
         )
         self._start = time.monotonic()
         self.status = RecordingStatus.RECORDING
+        self._started.set()
 
     async def wait_exit(self) -> int:
+        await self._started.wait()
         assert self._proc is not None
         stderr_data = await self._proc.stderr.read()
         returncode = await self._proc.wait()
