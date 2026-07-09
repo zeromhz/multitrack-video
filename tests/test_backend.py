@@ -1,6 +1,14 @@
+import sys
+from pathlib import Path
+
 import pytest
 
+from multitrack_video.backends import select_backend
+from multitrack_video.backends.avfoundation import AVFoundationBackend
 from multitrack_video.backends.base import CaptureBackend
+from multitrack_video.models import Device, DeviceKind, Resolution
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_capture_backend_is_abstract():
@@ -14,14 +22,6 @@ def test_subclass_must_implement_all_methods():
 
     with pytest.raises(TypeError):
         Incomplete()
-
-
-from pathlib import Path
-
-from multitrack_video.models import Device, DeviceKind, Resolution
-from multitrack_video.backends.avfoundation import AVFoundationBackend
-
-FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def make_backend(stderr_by_call):
@@ -70,3 +70,38 @@ def test_match_audio_delegates():
     backend = AVFoundationBackend(runner=lambda args: "")
     audio = [Device("Cam", 3, DeviceKind.AUDIO)]
     assert backend.match_audio("Cam", audio) == audio[0]
+
+
+def test_list_devices_passes_correct_args():
+    captured = []
+
+    def runner(args):
+        captured.append(args)
+        return (FIXTURES / "list_devices.txt").read_text()
+
+    AVFoundationBackend(runner=runner).list_devices()
+    assert captured[0] == ["-f", "avfoundation", "-list_devices", "true", "-i", ""]
+
+
+def test_probe_passes_correct_args():
+    captured = []
+
+    def runner(args):
+        captured.append(args)
+        return ""
+
+    AVFoundationBackend(runner=runner).probe_supported_modes(
+        Device("Cam", 2, DeviceKind.VIDEO)
+    )
+    assert captured[0] == ["-f", "avfoundation", "-video_size", "1x1", "-i", "2"]
+
+
+def test_select_backend_returns_avfoundation_on_darwin(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert isinstance(select_backend(), AVFoundationBackend)
+
+
+def test_select_backend_unsupported_platform(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(NotImplementedError):
+        select_backend()

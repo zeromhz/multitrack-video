@@ -1,7 +1,11 @@
 from pathlib import Path
 
-from multitrack_video.models import DeviceKind
-from multitrack_video.backends.avfoundation import parse_device_list
+from multitrack_video.models import Device, DeviceKind, Resolution
+from multitrack_video.backends.avfoundation import (
+    match_audio_by_name,
+    parse_device_list,
+    parse_supported_modes,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -18,11 +22,18 @@ def test_parse_device_list_splits_video_and_audio():
     assert [(d.index, d.name) for d in audio] == [(0, "MacBook Pro Microphone"), (1, "Logitech BRIO")]
 
 
-from multitrack_video.models import Device, Resolution
-from multitrack_video.backends.avfoundation import (
-    parse_supported_modes,
-    match_audio_by_name,
-)
+def test_parse_device_list_ignores_foreign_lines():
+    text = (
+        "[AVFoundation indev @ 0x1] AVFoundation video devices:\n"
+        "[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n"
+        "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n"
+        "[AVFoundation indev @ 0x1] [0] MacBook Pro Microphone\n"
+        "[mjpeg @ 0x9] [0] bogus decoder line\n"
+        ": Input/output error\n"
+    )
+    devices = parse_device_list(text)
+    names = [d.name for d in devices]
+    assert names == ["FaceTime HD Camera", "MacBook Pro Microphone"]
 
 
 def test_parse_supported_modes_dedupes():

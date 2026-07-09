@@ -16,6 +16,9 @@ def parse_device_list(stderr: str) -> list[Device]:
     devices: list[Device] = []
     kind: DeviceKind | None = None
     for line in stderr.splitlines():
+        stripped = line.lstrip()
+        if not stripped.startswith("[AVFoundation"):
+            continue
         if "AVFoundation video devices" in line:
             kind = DeviceKind.VIDEO
             continue
@@ -49,6 +52,12 @@ def parse_supported_modes(stderr: str) -> list[Resolution]:
 def match_audio_by_name(
     camera_name: str, audio_devices: list[Device]
 ) -> Device | None:
+    """Pair a camera with its audio input by device name.
+
+    Known limitation: matching is purely name-based and cannot
+    disambiguate two devices that share an identical name (e.g. two
+    identical camera models). In that case the first match is returned.
+    """
     for device in audio_devices:
         if device.name == camera_name:
             return device
