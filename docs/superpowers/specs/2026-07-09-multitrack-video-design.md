@@ -21,7 +21,7 @@ A command-line, full-screen TUI application (Python + [Textual](https://textual.
 
 - No live preview / video display in the terminal.
 - No streaming, transcoding pipelines, or post-processing beyond writing the recording.
-- No cross-platform support in v1 (macOS / `avfoundation` only; the architecture keeps the capture layer isolated so another backend could be added later).
+- No cross-platform support in v1 (macOS / `avfoundation` only). The capture layer is deliberately abstracted behind a `CaptureBackend` interface so Linux (`v4l2`) and Windows (`dshow`) backends can be added later without reworking the rest of the app, but those backends are out of scope for v1.
 
 ## Runtime & Dependencies
 
@@ -34,22 +34,38 @@ A command-line, full-screen TUI application (Python + [Textual](https://textual.
 
 The app is decomposed into focused units with clear responsibilities, so the pure logic can be unit-tested without hardware.
 
+All platform-specific capture concerns live behind a single **`CaptureBackend`** interface (see below). The `DeviceMonitor`, `Recorder`, and resolution-probe logic depend only on that interface, so avfoundation is simply the first implementation and `v4l2` (Linux) / `dshow` (Windows) backends can be added later without touching the UI, manager, or monitoring layers.
+
+### `CaptureBackend` (abstraction)
+
+An abstract interface that isolates everything platform/ffmpeg-input specific. Concrete backends: `AVFoundationBackend` (v1), with `V4l2Backend` and `DshowBackend` as future additions. The interface defines:
+
+- `list_devices() -> list[Device]` — enumerate cameras (and audio inputs) currently present. Each backend knows how to invoke ffmpeg (or a native API) for its platform and parse the result into a normalized `Device` model (name, backend-specific address/index, kind=video|audio).
+- `resolve_address(camera) -> str` — produce the current input specifier ffmpeg needs (e.g. avfoundation's `"<vidIdx>:<audIdx>"`, v4l2's `/dev/videoN`, dshow's `video=Name`), re-resolved fresh at start time.
+- `match_audio(camera, audio_devices) -> Device | None` — backend's heuristic for pairing a camera with its audio input.
+- `probe_supported_modes(camera) -> list[Resolution]` — backend-specific way to discover supported resolutions.
+- `build_input_args(camera, resolution, framerate) -> list[str]` — the input-side ffmpeg args (`-f <backend> [-framerate ..] [-video_size ..] -i <address>`). Encoding/output args (libx264, CRF 18, MKV, filename) are **backend-agnostic** and built by a shared command builder.
+- `default_framerate` and any backend-specific defaults.
+
+A `select_backend()` factory chooses the appropriate backend for the current platform at startup (avfoundation on macOS in v1).
+
+The `Device`, `Resolution`, and related types are plain backend-neutral data models shared across the app.
+
 ### `DeviceMonitor`
 
-Background async worker that discovers cameras and emits change events.
+Background async worker that discovers cameras and emits change events. It is backend-agnostic — it calls `backend.list_devices()` and knows nothing about ffmpeg specifics.
 
-- Every ~2 seconds runs `ffmpeg -f avfoundation -list_devices true -i ""` and parses the video and audio device sections from ffmpeg's stderr output.
-- Diffs the current device set against the previously known set, emitting `camera_added` and `camera_removed` events.
-- Cameras are identified by **name**, not index. avfoundation's positional indices shift as devices come and go, so indices are re-resolved from a fresh device list at recording-start time and never cached.
-- Includes every camera avfoundation reports — built-in FaceTime camera, USB webcams, and Continuity Cameras are all treated identically.
+- Every ~2 seconds calls `backend.list_devices()` and diffs the current device set against the previously known set, emitting `camera_added` and `camera_removed` events.
+- Cameras are identified by **name**, not index/address. Backend addresses (e.g. avfoundation's positional indices) can shift as devices come and go, so an address is re-resolved from a fresh device list at recording-start time and never cached.
+- Includes every camera the backend reports — on macOS that means the built-in FaceTime camera, USB webcams, and Continuity Cameras, all treated identically.
 
 **Duplicate-name note:** if two devices report identical names, they are disambiguated by appending their current list position (e.g. `Logitech Webcam #2`) so each has a stable-enough handle within a session.
 
 ### `Recorder`
 
-Wraps a single `ffmpeg` subprocess recording one camera.
+Wraps a single `ffmpeg` subprocess recording one camera. Backend-agnostic: it asks the active `CaptureBackend` for the input args and combines them with the shared encoding/output args.
 
-- Builds the ffmpeg command (see below), spawns the subprocess, and tracks state: `idle`, `recording`, `error`.
+- Builds the full ffmpeg command via `backend.build_input_args(...)` + the shared encoding/output builder, spawns the subprocess, and tracks state: `idle`, `recording`, `error`.
 - Exposes output path and elapsed recording time.
 - Stops the subprocess cleanly (send `q` to ffmpeg stdin / graceful signal) so the MKV is finalized properly.
 - Detects unexpected subprocess exit (e.g. camera yanked) and reports it to the manager.
@@ -82,10 +98,12 @@ Per-camera session state held by the manager / UI:
 
 ## ffmpeg Command
 
-Per recording (audio segment included only when a matching audio device is found):
+The command is assembled as **backend input args** (from `CaptureBackend.build_input_args`) + **shared encoding/output args** (identical across all backends). For the avfoundation backend, per recording (audio segment included only when a matching audio device is found):
 
 ```
+# input args (backend-specific — avfoundation shown):
 ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
+       # encoding/output args (shared, backend-agnostic):
        -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p \
        -c:a aac -b:a 192k \
        "<output>/<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mkv"
@@ -150,4 +168,4 @@ Subprocess and UI behavior is integration-tested with a **fake ffmpeg** stub scr
 
 - Optional per-camera framerate selection (currently fixed at 30).
 - Persisting per-camera settings (resolution, enabled) across launches.
-- Alternative capture backends (Linux `v4l2`, Windows `dshow`) behind the same `Recorder` interface.
+- Additional `CaptureBackend` implementations: Linux `v4l2` and Windows `dshow`. The v1 interface is designed to accommodate these; adding one should require only a new backend class plus its device-list/mode parsers, with no changes to the UI, `DeviceMonitor`, `RecordingManager`, or the shared encoding/output builder.
