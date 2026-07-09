@@ -14,6 +14,8 @@
 >   lost on abrupt disconnect). See *ffmpeg Command*.
 > - **Per-camera resolution is persisted across launches** (not just for the
 >   session) in a small JSON settings file. See *Resolution Selection*.
+> - **"Start all" opens a session folder** (`recordings/session_<timestamp>/`) that
+>   groups every recording made until "Stop all". See *Output & Directory*.
 > - Minor UI: the header title is "Multitrack Video Recorder", and a disabled
 >   camera's status column reads `disabled`.
 >
@@ -162,6 +164,7 @@ ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
 - Default output directory: `./recordings` (relative to the launch directory), created if missing.
 - Overridable at launch via `--output` / `-o DIR`.
 - Filenames: `<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mkv`. Sanitization strips path separators and problematic characters.
+- **Sessions:** pressing **Start all** begins a session and creates a `recordings/session_<YYYYMMDD-HHMMSS>/` subfolder. While the session is active, every recording started — via start-all, an individual `s`, or a reconnected camera — is written into that folder. **Stop all** ends the session; afterwards recordings return to the base output directory. (Individual `stop` does not end a session; individual `start` outside a session writes to the base directory.)
 
 ## Error Handling
 

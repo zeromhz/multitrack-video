@@ -112,6 +112,22 @@ async def test_app_start_key_records_selected(tmp_path):
         )
 
 
+async def test_app_start_all_records_into_session_folder(tmp_path):
+    app = make_app(tmp_path)
+    async with app.run_test() as pilot:
+        assert await wait_until(lambda: _cameras_ready(app))
+        await pilot.press("a")  # start all
+        assert await wait_until(
+            lambda: app.manager.cameras["Cam A"].status is RecordingStatus.RECORDING
+            and app.manager.cameras["Cam B"].status is RecordingStatus.RECORDING
+        )
+        session = app.manager.session_dir
+        assert session is not None and session.name.startswith("session_")
+        assert Path(app.manager.cameras["Cam A"].last_output).parent == session
+        await pilot.press("X")  # stop all -> ends the session
+        assert await wait_until(lambda: app.manager.session_dir is None)
+
+
 from multitrack_video.app import looks_like_permission_error
 
 

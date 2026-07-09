@@ -171,6 +171,52 @@ async def test_watchdog_ignores_recent_recording_within_grace(tmp_path, monkeypa
     await mgr.stop_camera("Cam A")
 
 
+async def test_start_all_records_into_a_session_folder(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    mgr.add_camera("Cam B")
+    await mgr.start_all()
+    out_a = Path(mgr.cameras["Cam A"].last_output)
+    out_b = Path(mgr.cameras["Cam B"].last_output)
+    # Both recordings live in the same session_* subfolder of recordings/.
+    assert out_a.parent == out_b.parent
+    assert out_a.parent.name.startswith("session_")
+    assert out_a.parent.parent == (tmp_path / "recordings")
+    assert out_a.parent.is_dir()
+    await mgr.stop_all()
+
+
+async def test_individual_start_during_session_uses_session_folder(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    mgr.add_camera("Cam B")
+    await mgr.start_all()
+    session = Path(mgr.cameras["Cam A"].last_output).parent
+    await mgr.stop_camera("Cam B")  # individual stop does not end the session
+    await mgr.start_camera("Cam B")  # ... and an individual restart stays in it
+    assert Path(mgr.cameras["Cam B"].last_output).parent == session
+    await mgr.stop_all()
+
+
+async def test_session_ends_on_stop_all(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_all()
+    await mgr.stop_all()
+    # After stop_all, a new individual recording returns to the base folder.
+    await mgr.start_camera("Cam A")
+    assert Path(mgr.cameras["Cam A"].last_output).parent == (tmp_path / "recordings")
+    await mgr.stop_camera("Cam A")
+
+
+async def test_individual_start_without_session_uses_base_folder(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    assert Path(mgr.cameras["Cam A"].last_output).parent == (tmp_path / "recordings")
+    await mgr.stop_camera("Cam A")
+
+
 async def test_watchdog_ignores_recording_that_stops_growing(tmp_path, monkeypatch):
     # Regression: a real recording writes data then plateaus between buffered
     # flushes. Once the file has ANY output the recording is proven alive and

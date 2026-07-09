@@ -22,6 +22,8 @@ class RecordingManager:
     ) -> None:
         self.backend = backend
         self.output_dir = Path(output_dir)
+        # Active "start all" session subfolder; recordings go here until stop_all.
+        self._session_dir: Path | None = None
         self._ffmpeg_bin = [ffmpeg_bin] if isinstance(ffmpeg_bin, str) else list(ffmpeg_bin)
         self.cameras: dict[str, CameraState] = {}
         self._recorders: dict[str, Recorder] = {}
@@ -89,8 +91,9 @@ class RecordingManager:
             return
 
         audio_device = self.backend.match_audio(device.name, audio)
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        out = output_path(self.output_dir, name, datetime.now())
+        directory = self._session_dir or self.output_dir
+        directory.mkdir(parents=True, exist_ok=True)
+        out = output_path(directory, name, datetime.now())
         input_args = self.backend.build_input_args(
             device, audio_device, cam.resolution, self.backend.default_framerate
         )
@@ -159,9 +162,17 @@ class RecordingManager:
                 self._spawn(self._stop_instance(name, recorder))
 
     async def start_all(self) -> None:
+        # Begin a session (a timestamped subfolder) if one isn't already active;
+        # every recording started while it is active is grouped into it.
+        opened_session = self._session_dir is None
+        if opened_session:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            self._session_dir = self.output_dir / f"session_{stamp}"
         for name, cam in list(self.cameras.items()):
             if cam.enabled and cam.status is RecordingStatus.IDLE:
                 await self.start_camera(name)
+        if opened_session and not self._recorders:
+            self._session_dir = None  # nothing recorded — don't leave a phantom session
 
     async def stop_all(self) -> None:
         await asyncio.gather(
@@ -169,6 +180,12 @@ class RecordingManager:
         )
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
+        self._session_dir = None  # end the session
+
+    @property
+    def session_dir(self) -> Path | None:
+        """The active 'start all' session folder, or None when not in a session."""
+        return self._session_dir
 
     # -- stalled-recording watchdog -------------------------------------------
 

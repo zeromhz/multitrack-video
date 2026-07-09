@@ -50,6 +50,10 @@ never grows and flags the camera as an error with guidance to check access.
   mid-recording is stopped automatically; its `.mkv` remains playable.
 - Recordings are written as `<camera-name>_<YYYYMMDD-HHMMSS>.mkv`. MKV is used
   because it survives an abrupt disconnect or crash without corrupting the file.
+- **Start all (`a`)** begins a *session*: it creates a `recordings/session_<YYYYMMDD-HHMMSS>/`
+  subfolder, and every recording started while the session is active — via start-all,
+  an individual `s`, or a reconnected camera — is grouped into it. **Stop all (`X`)**
+  ends the session; afterwards recordings return to the base `recordings/` folder.
 - When a camera exposes an associated audio input, it's captured too (AAC,
   auto-matched by device name); otherwise the recording is video-only.
 - A disabled camera (toggle with `d`) shows as `disabled` and can't be started;
