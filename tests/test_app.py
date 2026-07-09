@@ -49,6 +49,12 @@ def make_app(tmp_path):
     return app
 
 
+async def test_app_title(tmp_path):
+    app = make_app(tmp_path)
+    async with app.run_test():
+        assert app.title == "Multitrack Video Recorder"
+
+
 async def test_app_populates_camera_rows(tmp_path):
     app = make_app(tmp_path)
     async with app.run_test() as pilot:

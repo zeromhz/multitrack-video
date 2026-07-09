@@ -38,6 +38,8 @@ def status_label(cam) -> str:
 
 
 class MultitrackApp(App):
+    TITLE = "Multitrack Video Recorder"
+
     CSS = """
     #status { height: 1; color: $text-muted; }
     #settings-box { width: 50; height: auto; background: $panel; border: solid $accent; padding: 1; }
