@@ -1,0 +1,7 @@
+[avfoundation @ 0x123] Selected video size (1x1) is not supported by the device.
+[avfoundation @ 0x123] Supported modes:
+[avfoundation @ 0x123]   320x240@[1.000000 30.000000]fps
+[avfoundation @ 0x123]   640x480@[1.000000 30.000000]fps
+[avfoundation @ 0x123]   1280x720@[1.000000 30.000000]fps
+[avfoundation @ 0x123]   1280x720@[1.000000 60.000000]fps
+[avfoundation @ 0x123]   1920x1080@[1.000000 30.000000]fps

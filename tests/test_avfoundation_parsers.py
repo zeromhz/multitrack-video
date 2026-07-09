@@ -16,3 +16,44 @@ def test_parse_device_list_splits_video_and_audio():
     assert [d.name for d in video] == ["FaceTime HD Camera", "Logitech BRIO", "Logitech BRIO"]
     assert [d.index for d in video] == [0, 1, 2]
     assert [(d.index, d.name) for d in audio] == [(0, "MacBook Pro Microphone"), (1, "Logitech BRIO")]
+
+
+from multitrack_video.models import Device, Resolution
+from multitrack_video.backends.avfoundation import (
+    parse_supported_modes,
+    match_audio_by_name,
+)
+
+
+def test_parse_supported_modes_dedupes():
+    text = (FIXTURES / "supported_modes.txt").read_text()
+    modes = parse_supported_modes(text)
+    assert modes == [
+        Resolution(320, 240),
+        Resolution(640, 480),
+        Resolution(1280, 720),
+        Resolution(1920, 1080),
+    ]
+
+
+def test_parse_supported_modes_empty():
+    assert parse_supported_modes("no modes here") == []
+
+
+def _audio(name, index):
+    return Device(name=name, index=index, kind=DeviceKind.AUDIO)
+
+
+def test_match_audio_exact_name():
+    audio = [_audio("MacBook Pro Microphone", 0), _audio("Logitech BRIO", 1)]
+    assert match_audio_by_name("Logitech BRIO", audio) == audio[1]
+
+
+def test_match_audio_substring():
+    audio = [_audio("Logitech BRIO Audio", 0)]
+    assert match_audio_by_name("Logitech BRIO", audio) == audio[0]
+
+
+def test_match_audio_none():
+    audio = [_audio("MacBook Pro Microphone", 0)]
+    assert match_audio_by_name("FaceTime HD Camera", audio) is None
