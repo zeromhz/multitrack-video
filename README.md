@@ -1,7 +1,8 @@
 # multitrack-video
 
-A macOS command-line TUI that records H.264 video (CRF 18) from multiple
-cameras at once, with live connect/disconnect handling.
+A macOS command-line TUI that records H.264 video (CRF 18) — plus each camera's
+matched audio (AAC) — from multiple cameras at once, with live
+connect/disconnect handling.
 
 ## Requirements
 
@@ -49,6 +50,10 @@ never grows and flags the camera as an error with guidance to check access.
   mid-recording is stopped automatically; its `.mkv` remains playable.
 - Recordings are written as `<camera-name>_<YYYYMMDD-HHMMSS>.mkv`. MKV is used
   because it survives an abrupt disconnect or crash without corrupting the file.
+- When a camera exposes an associated audio input, it's captured too (AAC,
+  auto-matched by device name); otherwise the recording is video-only.
+- A disabled camera (toggle with `d`) shows as `disabled` and can't be started;
+  disabling one that's recording stops it first.
 - Resolution defaults to the camera's native mode; pick a specific resolution
   per camera with `c`. Your choice is remembered per camera across launches in
   `~/.config/multitrack-video/settings.json` (override the location with the

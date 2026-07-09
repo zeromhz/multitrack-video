@@ -1,7 +1,24 @@
 # multitrack-video — Multi-Camera Recorder Design
 
 **Date:** 2026-07-09
-**Status:** Approved (design)
+**Status:** Implemented
+
+> **Implementation note.** This design was built and shipped. A few things were
+> added or refined during implementation beyond the original design below:
+> - **Stalled-recording watchdog** — detects a recording that produces no output
+>   file (the signature of a *silent* macOS camera-permission block, where ffmpeg
+>   opens the device but delivers no frames) and flags it as an error. See
+>   *Error Handling*.
+> - **`-flush_packets 1`** was added to the output args so the file grows in
+>   near-real-time (a reliable liveness signal for the watchdog, and less data
+>   lost on abrupt disconnect). See *ffmpeg Command*.
+> - **Per-camera resolution is persisted across launches** (not just for the
+>   session) in a small JSON settings file. See *Resolution Selection*.
+> - Minor UI: the header title is "Multitrack Video Recorder", and a disabled
+>   camera's status column reads `disabled`.
+>
+> The living user-facing documentation is [`README.md`](../../../README.md); the
+> shipped source is the source of truth for exact behavior.
 
 ## Overview
 
@@ -104,12 +121,13 @@ The command is assembled as **backend input args** (from `CaptureBackend.build_i
 # input args (backend-specific — avfoundation shown):
 ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
        # encoding/output args (shared, backend-agnostic):
-       -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p \
+       -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p -flush_packets 1 \
        -c:a aac -b:a 192k \
        "<output>/<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mkv"
 ```
 
 - **Video:** `libx264`, `-crf 18`, `-pix_fmt yuv420p` for broad compatibility. `-preset veryfast` to keep real-time encoding feasible across several simultaneous cameras (tunable).
+- **`-flush_packets 1`:** flush written packets to disk promptly, so the file grows in near-real-time. This gives the stalled-recording watchdog a reliable liveness signal and limits data loss if a camera is unplugged mid-recording.
 - **Audio:** auto-match the camera's audio device by name from the avfoundation audio list. If a match is found, include it and encode AAC at 192k. If none, omit audio and record video-only (`-i "<vidIdx>"`).
 - **Resolution:** omit `-video_size` to use the camera's default; include `-video_size WxH` when the user has chosen one in settings.
 - **Framerate:** default 30.
@@ -121,7 +139,8 @@ ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
 - Opening a camera's settings (`c` / `Enter`) shows a resolution picker.
 - Supported resolutions are discovered by **probing**: run ffmpeg once against the device with a deliberately invalid `-video_size` (e.g. `1x1`); avfoundation responds by dumping its `Supported modes:` list to stderr, which is parsed into the picker. Result is cached per camera for the session.
 - If probing yields no parseable modes, fall back to a common-resolution list (e.g. 640×480, 1280×720, 1920×1080); an unsupported choice surfaces the ffmpeg error in the row rather than crashing.
-- The chosen resolution is remembered for the session and applied on the next start of that camera. Changing resolution does not affect an in-progress recording.
+- The chosen resolution is applied on the next start of that camera; changing resolution does not affect an in-progress recording.
+- **Persistence:** the chosen resolution is saved per camera (keyed by name) in `$XDG_CONFIG_HOME/multitrack-video/settings.json` (default `~/.config/multitrack-video/settings.json`), and re-applied to that camera automatically on future launches. A small `settings_store` module handles load/save; choosing "Default (camera native)" clears the saved entry.
 
 ## TUI Controls
 
@@ -149,6 +168,7 @@ ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
 - **ffmpeg fails to start** (camera busy, unsupported mode, permission denied): the row shows `error` with the reason; the app does not crash.
 - **Camera unplugged while recording:** ffmpeg exits on its own; the manager marks the recording ended (`disconnected`), and the MKV is preserved. The camera leaves the list (or is marked disconnected) via the monitor diff.
 - **macOS camera/microphone permission (TCC):** the first `avfoundation` access triggers a system permission prompt. If denied, the app surfaces a clear message directing the user to grant access in System Settings → Privacy & Security → Camera / Microphone.
+- **Silent permission block (stalled recording):** macOS may block a denied camera *silently* — ffmpeg opens the device and negotiates formats but delivers no frames, so no error is returned and the file is never written. A **watchdog** periodically checks each recording's output file; if a recording produces no bytes within a grace window (default 8s) it is flagged `error` with guidance to check Camera access and its recorder is stopped. A recording is considered alive the moment its file has any bytes (normal encoder/muxer buffering plateaus are never treated as stalls).
 - **Graceful shutdown** on `q` / Ctrl+C: every active subprocess is stopped cleanly so all MKV files are finalized before exit.
 
 ## Testing Strategy
@@ -167,5 +187,5 @@ Subprocess and UI behavior is integration-tested with a **fake ffmpeg** stub scr
 ## Open Items / Future
 
 - Optional per-camera framerate selection (currently fixed at 30).
-- Persisting per-camera settings (resolution, enabled) across launches.
+- Persisting the per-camera **enabled** flag across launches (resolution persistence is done — see *Resolution Selection*).
 - Additional `CaptureBackend` implementations: Linux `v4l2` and Windows `dshow`. The v1 interface is designed to accommodate these; adding one should require only a new backend class plus its device-list/mode parsers, with no changes to the UI, `DeviceMonitor`, `RecordingManager`, or the shared encoding/output builder.

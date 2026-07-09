@@ -3,6 +3,12 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 > **Post-implementation note (2026-07-09):** Two hardening changes were made during review that diverge from the sketches below. (1) **Task 9 `Recorder`** gained an `asyncio.Event` (`_started`) that `wait_exit()` awaits before touching `self._proc`, so creating the watcher task before `start()` completes is race-free — the code block in Task 9 has been updated to match. (2) **Task 12 `RecordingManager`** was hardened against three async races found in review: `start_camera` re-validates camera identity/enabled across both `await` points (no orphaned recorders when a device is removed mid-start); `remove_camera` preserves a crashed camera as `DISCONNECTED` instead of dropping its diagnostic; detached stops are made identity-safe; background tasks are tracked; and `stop_all` stops recorders in parallel. The shipped `manager.py` is the source of truth for those methods; the Task 12 sketch below shows the original, simpler form.
+>
+> **Features added after this plan** (not covered by the tasks below; see the shipped source and [`README.md`](../../../README.md)):
+> - **Stalled-recording watchdog** — `RecordingManager.check_stalls`/`run_watchdog`/`stop_watchdog`, driven by the app, flag a recording that produces no output file (silent macOS camera-permission block) as `error`. Paired with **`-flush_packets 1`** in `command.build_output_args` for a real-time liveness signal, and a `FAKE_FFMPEG_STALL`/`FAKE_FFMPEG_HEADER_ONLY` mode in the fake ffmpeg for testing.
+> - **Per-camera resolution persistence** — a new pure `settings_store` module persists chosen resolutions to `~/.config/multitrack-video/settings.json` (honoring `XDG_CONFIG_HOME`); the app loads them on startup and saves on change.
+> - **UI:** header title set to "Multitrack Video Recorder"; disabled cameras render as `disabled` in the status column.
+> - **Tests:** timing-sensitive assertions use a shared `wait_until` poll helper (in `conftest.py`) rather than fixed sleeps, so the suite is stable under load.
 
 **Goal:** Build a macOS full-screen TUI that records H.264/CRF-18 video (plus matched AAC audio) to MKV from multiple cameras at once, with live connect/disconnect handling and per-camera start/stop, enable/disable, and resolution selection.
 
@@ -30,6 +36,7 @@ multitrack-video/
 │   ├── monitor.py                     # disambiguate/diff helpers + DeviceMonitor
 │   ├── manager.py                     # RecordingManager
 │   ├── settings_screen.py             # Textual modal: resolution picker
+│   ├── settings_store.py              # persist per-camera resolution (added post-plan)
 │   ├── app.py                         # Textual App + table + keybindings
 │   └── cli.py                         # argparse entrypoint
 └── tests/
