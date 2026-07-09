@@ -43,6 +43,18 @@ from tests.conftest import FakeBackend
 FAKE = str(Path(__file__).parent / "fake_ffmpeg.py")
 
 
+async def _wait_until(predicate, timeout=3.0, interval=0.02):
+    """Poll `predicate` until true or `timeout`, avoiding fixed-sleep flakiness."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        await asyncio.sleep(interval)
+    return predicate()
+
+
 def make_app(tmp_path):
     app = MultitrackApp(output_dir=tmp_path / "recordings", backend=FakeBackend())
     app.manager_ffmpeg_bin = [sys.executable, FAKE]
@@ -139,6 +151,8 @@ async def test_app_watchdog_surfaces_stalled_recording(tmp_path, monkeypatch):
         await asyncio.sleep(0.1)
         app.selected_camera = "Cam A"
         await pilot.press("s")
-        await asyncio.sleep(0.3)  # let the watchdog worker run a few times
-        assert app.manager.cameras["Cam A"].status is RecordingStatus.ERROR
+        flagged = await _wait_until(
+            lambda: app.manager.cameras["Cam A"].status is RecordingStatus.ERROR
+        )
+        assert flagged
         assert "Camera access" in app.manager.cameras["Cam A"].last_error
