@@ -1,0 +1,73 @@
+# multitrack-video
+
+A macOS command-line TUI that records H.264 video (CRF 18) from multiple
+cameras at once, with live connect/disconnect handling.
+
+## Requirements
+
+- macOS
+- `ffmpeg` on your `PATH` (`brew install ffmpeg`)
+- Python 3.11+
+
+## Install
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+## Run
+
+```bash
+.venv/bin/multitrack-video            # saves to ./recordings
+.venv/bin/multitrack-video -o /path   # custom output directory
+```
+
+On first launch macOS prompts for **Camera** and **Microphone** access. If you
+miss the prompt (or capture silently fails to produce a file), grant access in
+**System Settings → Privacy & Security → Camera / Microphone**, then relaunch.
+macOS sometimes blocks a denied camera *silently* (no error), so a recording can
+appear to run while producing nothing; a watchdog detects an output file that
+never grows and flags the camera as an error with guidance to check access.
+
+## Controls
+
+| Key    | Action                              |
+|--------|-------------------------------------|
+| ↑ / ↓  | Select camera                       |
+| `s`    | Start recording selected camera     |
+| `x`    | Stop recording selected camera      |
+| `a`    | Start all enabled, idle cameras     |
+| `X`    | Stop all recordings                 |
+| `d`    | Enable / disable selected camera    |
+| `c`    | Choose resolution for selected      |
+| `q`    | Quit (finalizes all recordings)     |
+
+- Every camera the system reports is listed — built-in, USB, and Continuity
+  Camera are all treated the same.
+- New cameras appear within ~2 seconds of being plugged in. A camera unplugged
+  mid-recording is stopped automatically; its `.mkv` remains playable.
+- Recordings are written as `<camera-name>_<YYYYMMDD-HHMMSS>.mkv`. MKV is used
+  because it survives an abrupt disconnect or crash without corrupting the file.
+- Resolution defaults to the camera's native mode; pick a specific resolution
+  per camera with `c`.
+
+## Architecture
+
+Platform-specific capture lives behind a `CaptureBackend` interface, so
+`AVFoundationBackend` (macOS) is the first of several possible backends
+(Linux `v4l2` / Windows `dshow` are future work). See
+[`docs/superpowers/specs/2026-07-09-multitrack-video-design.md`](docs/superpowers/specs/2026-07-09-multitrack-video-design.md)
+for the full design and
+[`docs/superpowers/plans/2026-07-09-multitrack-video.md`](docs/superpowers/plans/2026-07-09-multitrack-video.md)
+for the implementation plan.
+
+## Development
+
+```bash
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest            # full test suite (no camera hardware needed)
+```
+
+Tests drive the app against an in-memory fake backend and a fake-ffmpeg stub, so
+the whole suite runs without real cameras.

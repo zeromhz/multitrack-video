@@ -1,0 +1,165 @@
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+from multitrack_video.manager import RecordingManager
+from multitrack_video.models import RecordingStatus, Resolution
+from tests.conftest import FakeBackend
+
+FAKE = str(Path(__file__).parent / "fake_ffmpeg.py")
+
+
+def make_manager(tmp_path, backend=None):
+    return RecordingManager(
+        backend or FakeBackend(),
+        output_dir=tmp_path / "recordings",
+        ffmpeg_bin=[sys.executable, FAKE],
+    )
+
+
+async def test_add_camera_creates_idle_state(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+
+
+async def test_start_and_stop_camera(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await asyncio.sleep(0.1)
+    await mgr.stop_camera("Cam A")
+    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+    assert Path(mgr.cameras["Cam A"].last_output).exists()
+
+
+async def test_disabled_camera_does_not_start(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    mgr.toggle_enabled("Cam A")
+    assert mgr.cameras["Cam A"].enabled is False
+    await mgr.start_camera("Cam A")
+    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+
+
+async def test_disabling_recording_camera_stops_it(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.05)
+    mgr.toggle_enabled("Cam A")
+    await asyncio.sleep(0.1)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+
+
+async def test_remove_recording_camera_marks_disconnected(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.05)
+    mgr.remove_camera("Cam A")
+    await asyncio.sleep(0.1)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.DISCONNECTED
+    assert Path(mgr.cameras["Cam A"].last_output).exists()
+
+
+async def test_remove_idle_camera_drops_it(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    mgr.remove_camera("Cam A")
+    assert "Cam A" not in mgr.cameras
+
+
+async def test_load_modes_populates_supported(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.load_modes("Cam A")
+    assert Resolution(1280, 720) in mgr.cameras["Cam A"].supported_modes
+
+
+class DelayedBackend(FakeBackend):
+    """FakeBackend whose list_devices blocks, to force await interleavings."""
+
+    def __init__(self, delay: float = 0.1, **kwargs):
+        super().__init__(**kwargs)
+        self._delay = delay
+
+    def list_devices(self):
+        import time
+        time.sleep(self._delay)
+        return super().list_devices()
+
+
+async def test_remove_during_start_leaves_no_orphan(tmp_path):
+    mgr = make_manager(tmp_path, DelayedBackend(delay=0.1))
+    mgr.add_camera("Cam A")
+    task = asyncio.create_task(mgr.start_camera("Cam A"))
+    await asyncio.sleep(0.03)          # start_camera now blocked in list_devices
+    mgr.remove_camera("Cam A")         # idle camera -> dropped
+    await task
+    await asyncio.sleep(0.05)
+    assert "Cam A" not in mgr.cameras
+    assert "Cam A" not in mgr._recorders   # no orphaned recorder
+    assert "Cam A" not in mgr._watchers
+
+
+async def test_disconnect_after_crash_marks_disconnected(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_FAIL", "1")
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.3)            # ffmpeg fails immediately; _watch sets ERROR
+    assert mgr.cameras["Cam A"].status is RecordingStatus.ERROR
+    mgr.remove_camera("Cam A")         # disconnect noticed late by the monitor
+    assert mgr.cameras["Cam A"].status is RecordingStatus.DISCONNECTED
+    assert "Cam A" in mgr.cameras
+
+
+async def test_stop_all_stops_every_recorder(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    mgr.add_camera("Cam B")
+    await mgr.start_camera("Cam A")
+    await mgr.start_camera("Cam B")
+    await asyncio.sleep(0.05)
+    await mgr.stop_all()
+    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+    assert mgr.cameras["Cam B"].status is RecordingStatus.IDLE
+    assert mgr._recorders == {}
+
+
+async def test_watchdog_flags_stalled_recording(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_STALL", "1")  # ffmpeg produces no output file
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await asyncio.sleep(0.05)
+    await mgr.check_stalls(grace=0.0)  # grace 0 -> flag immediately since nothing grew
+    assert mgr.cameras["Cam A"].status is RecordingStatus.ERROR
+    assert "Camera access" in mgr.cameras["Cam A"].last_error
+    assert "Cam A" not in mgr._recorders
+
+
+async def test_watchdog_ignores_healthy_recording(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.1)  # fake ffmpeg writes frames -> file grows
+    await mgr.check_stalls(grace=0.0)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await mgr.stop_camera("Cam A")
+
+
+async def test_watchdog_ignores_recent_recording_within_grace(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_STALL", "1")
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    # Even though nothing is being written, a generous grace must not flag it yet.
+    await mgr.check_stalls(grace=3.0)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await mgr.stop_camera("Cam A")

@@ -1,0 +1,30 @@
+from __future__ import annotations
+
+
+def build_output_args(output_path: str, has_audio: bool) -> list[str]:
+    args = [
+        "-c:v", "libx264",
+        "-crf", "18",
+        "-preset", "veryfast",
+        "-pix_fmt", "yuv420p",
+    ]
+    if has_audio:
+        args += ["-c:a", "aac", "-b:a", "192k"]
+    args.append(output_path)
+    return args
+
+
+def assemble_command(
+    input_args: list[str],
+    output_path: str,
+    has_audio: bool,
+    ffmpeg: str = "ffmpeg",
+) -> list[str]:
+    return [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y",
+        *input_args,
+        *build_output_args(output_path, has_audio),
+    ]
