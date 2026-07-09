@@ -53,7 +53,7 @@ class MultitrackApp(App):
         # Overridable by tests before mount:
         self.manager_ffmpeg_bin: list[str] | str = "ffmpeg"
         self.watchdog_interval: float = 1.0
-        self.watchdog_grace: float = 3.0
+        self.watchdog_grace: float = 8.0
         self.manager: RecordingManager | None = None
         self.monitor: DeviceMonitor | None = None
         self.selected_camera: str | None = None

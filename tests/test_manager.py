@@ -163,3 +163,18 @@ async def test_watchdog_ignores_recent_recording_within_grace(tmp_path, monkeypa
     await mgr.check_stalls(grace=3.0)
     assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
     await mgr.stop_camera("Cam A")
+
+
+async def test_watchdog_ignores_recording_that_stops_growing(tmp_path, monkeypatch):
+    # Regression: a real recording writes data then plateaus between buffered
+    # flushes. Once the file has ANY output the recording is proven alive and
+    # must never be flagged, even across many checks with zero grace.
+    monkeypatch.setenv("FAKE_FFMPEG_HEADER_ONLY", "1")
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.05)  # let the one-time header write land
+    for _ in range(3):
+        await mgr.check_stalls(grace=0.0)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await mgr.stop_camera("Cam A")

@@ -7,6 +7,10 @@ def build_output_args(output_path: str, has_audio: bool) -> list[str]:
         "-crf", "18",
         "-preset", "veryfast",
         "-pix_fmt", "yuv420p",
+        # Flush written packets to disk promptly: keeps the file growing in
+        # near-real-time (so the stalled-recording watchdog sees liveness) and
+        # limits data loss if a camera is unplugged mid-recording.
+        "-flush_packets", "1",
     ]
     if has_audio:
         args += ["-c:a", "aac", "-b:a", "192k"]

@@ -5,7 +5,7 @@ def test_output_args_video_only():
     args = build_output_args("out.mkv", has_audio=False)
     assert args == [
         "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
-        "-pix_fmt", "yuv420p", "out.mkv",
+        "-pix_fmt", "yuv420p", "-flush_packets", "1", "out.mkv",
     ]
 
 

@@ -27,9 +27,10 @@ class RecordingManager:
         self._recorders: dict[str, Recorder] = {}
         self._watchers: dict[str, asyncio.Task] = {}
         self._background: set[asyncio.Task] = set()
-        # Per-camera (last_output_size, monotonic time it last grew) for the
-        # stalled-recording watchdog.
-        self._progress: dict[str, tuple[int, float]] = {}
+        # Per-camera monotonic recording-start time, for the stalled-recording
+        # watchdog. An entry is removed once the recording is proven alive
+        # (its output file has any bytes) or when the recording ends.
+        self._progress: dict[str, float] = {}
         self._watchdog_stop = asyncio.Event()
 
     _STALL_MESSAGE = (
@@ -107,7 +108,7 @@ class RecordingManager:
             return
 
         self._recorders[name] = recorder
-        self._progress[name] = (0, time.monotonic())
+        self._progress[name] = time.monotonic()
         cam.status = RecordingStatus.RECORDING
         cam.last_output = str(out)
         cam.last_error = None
@@ -171,27 +172,33 @@ class RecordingManager:
 
     # -- stalled-recording watchdog -------------------------------------------
 
-    async def check_stalls(self, grace: float = 3.0) -> None:
-        """Flag any recording whose output file has not grown for `grace` seconds.
+    async def check_stalls(self, grace: float = 8.0) -> None:
+        """Flag any recording that produces no output at all within `grace` seconds.
 
-        This catches captures that appear to be recording but produce no data —
-        most notably a silent macOS camera-permission block, where ffmpeg opens
-        the device and negotiates formats but never delivers frames, so the file
-        is never created or written.
+        This catches captures that appear to be recording but never write any
+        data — most notably a silent macOS camera-permission block, where ffmpeg
+        opens the device and negotiates formats but never delivers frames, so the
+        output file is never created or written.
+
+        A recording is considered proven-alive the moment its output file has any
+        bytes, and is no longer watched after that. A real recording writes data
+        in bursts (encoder/muxer buffering), so a plateau in file size after data
+        has appeared is normal and must never be treated as a stall.
         """
         now = time.monotonic()
-        for name in list(self._recorders.keys()):
+        for name in list(self._progress.keys()):
             if name not in self._recorders:
+                self._progress.pop(name, None)
                 continue
             try:
                 size = self._recorders[name].output_path.stat().st_size
             except OSError:
                 size = 0
-            last_size, last_growth = self._progress.get(name, (0, now))
-            if size > last_size:
-                self._progress[name] = (size, now)
+            if size > 0:
+                # Output is flowing — the recording is alive; stop watching it.
+                self._progress.pop(name, None)
                 continue
-            if now - last_growth > grace:
+            if now - self._progress[name] > grace:
                 await self.stop_camera(name)  # awaits the watcher; _watch runs
                 cam = self.cameras.get(name)
                 if cam is not None:
@@ -199,7 +206,7 @@ class RecordingManager:
                     cam.last_error = self._STALL_MESSAGE
                 self._progress.pop(name, None)
 
-    async def run_watchdog(self, interval: float = 1.0, grace: float = 3.0) -> None:
+    async def run_watchdog(self, interval: float = 1.0, grace: float = 8.0) -> None:
         """Periodically run `check_stalls` until `stop_watchdog` is called."""
         self._watchdog_stop.clear()
         while not self._watchdog_stop.is_set():
