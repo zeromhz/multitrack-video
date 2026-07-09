@@ -6,7 +6,7 @@ import pytest
 
 from multitrack_video.manager import RecordingManager
 from multitrack_video.models import RecordingStatus, Resolution
-from tests.conftest import FakeBackend
+from tests.conftest import FakeBackend, wait_until
 
 FAKE = str(Path(__file__).parent / "fake_ffmpeg.py")
 
@@ -30,10 +30,11 @@ async def test_start_and_stop_camera(tmp_path):
     mgr.add_camera("Cam A")
     await mgr.start_camera("Cam A")
     assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
-    await asyncio.sleep(0.1)
+    out = Path(mgr.cameras["Cam A"].last_output)
+    assert await wait_until(out.exists)
     await mgr.stop_camera("Cam A")
     assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
-    assert Path(mgr.cameras["Cam A"].last_output).exists()
+    assert out.exists()
 
 
 async def test_disabled_camera_does_not_start(tmp_path):
@@ -49,21 +50,23 @@ async def test_disabling_recording_camera_stops_it(tmp_path):
     mgr = make_manager(tmp_path)
     mgr.add_camera("Cam A")
     await mgr.start_camera("Cam A")
-    await asyncio.sleep(0.05)
-    mgr.toggle_enabled("Cam A")
-    await asyncio.sleep(0.1)
-    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+    mgr.toggle_enabled("Cam A")  # disabling a recording camera stops it (in background)
+    assert await wait_until(
+        lambda: mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+    )
 
 
 async def test_remove_recording_camera_marks_disconnected(tmp_path):
     mgr = make_manager(tmp_path)
     mgr.add_camera("Cam A")
     await mgr.start_camera("Cam A")
-    await asyncio.sleep(0.05)
-    mgr.remove_camera("Cam A")
-    await asyncio.sleep(0.1)
+    out = Path(mgr.cameras["Cam A"].last_output)
+    assert await wait_until(out.exists)  # ensure it actually recorded before unplug
+    mgr.remove_camera("Cam A")  # sets DISCONNECTED synchronously
     assert mgr.cameras["Cam A"].status is RecordingStatus.DISCONNECTED
-    assert Path(mgr.cameras["Cam A"].last_output).exists()
+    assert out.exists()
+    # Let the background stop finish so the subprocess is reaped before teardown.
+    assert await wait_until(lambda: "Cam A" not in mgr._recorders)
 
 
 async def test_remove_idle_camera_drops_it(tmp_path):
@@ -111,8 +114,10 @@ async def test_disconnect_after_crash_marks_disconnected(tmp_path, monkeypatch):
     mgr = make_manager(tmp_path)
     mgr.add_camera("Cam A")
     await mgr.start_camera("Cam A")
-    await asyncio.sleep(0.3)            # ffmpeg fails immediately; _watch sets ERROR
-    assert mgr.cameras["Cam A"].status is RecordingStatus.ERROR
+    # ffmpeg fails immediately; the background _watch task sets ERROR.
+    assert await wait_until(
+        lambda: mgr.cameras["Cam A"].status is RecordingStatus.ERROR
+    )
     mgr.remove_camera("Cam A")         # disconnect noticed late by the monitor
     assert mgr.cameras["Cam A"].status is RecordingStatus.DISCONNECTED
     assert "Cam A" in mgr.cameras
@@ -148,7 +153,8 @@ async def test_watchdog_ignores_healthy_recording(tmp_path):
     mgr = make_manager(tmp_path)
     mgr.add_camera("Cam A")
     await mgr.start_camera("Cam A")
-    await asyncio.sleep(0.1)  # fake ffmpeg writes frames -> file grows
+    out = Path(mgr.cameras["Cam A"].last_output)
+    assert await wait_until(lambda: out.exists() and out.stat().st_size > 0)
     await mgr.check_stalls(grace=0.0)
     assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
     await mgr.stop_camera("Cam A")
@@ -173,7 +179,8 @@ async def test_watchdog_ignores_recording_that_stops_growing(tmp_path, monkeypat
     mgr = make_manager(tmp_path)
     mgr.add_camera("Cam A")
     await mgr.start_camera("Cam A")
-    await asyncio.sleep(0.05)  # let the one-time header write land
+    out = Path(mgr.cameras["Cam A"].last_output)
+    assert await wait_until(lambda: out.exists() and out.stat().st_size > 0)
     for _ in range(3):
         await mgr.check_stalls(grace=0.0)
     assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING

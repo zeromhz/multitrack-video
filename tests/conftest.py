@@ -1,5 +1,25 @@
+import asyncio
+import time
+
 from multitrack_video.models import Device, DeviceKind, Resolution
 from multitrack_video.backends.base import CaptureBackend
+
+
+async def wait_until(predicate, timeout: float = 10.0, interval: float = 0.02) -> bool:
+    """Poll `predicate` until it is true or `timeout` elapses.
+
+    Preferred over a fixed `asyncio.sleep` before asserting on state produced by
+    background async work: it returns as soon as the condition holds (so the
+    common case stays fast) but tolerates heavy load (e.g. the real app running
+    alongside the suite) without flaking. The generous default timeout comfortably
+    exceeds Recorder.stop()'s 5s SIGINT-then-kill window under contention.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        await asyncio.sleep(interval)
+    return predicate()
 
 
 class FakeBackend(CaptureBackend):

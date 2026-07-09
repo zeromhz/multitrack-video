@@ -7,6 +7,7 @@ import pytest
 
 from multitrack_video.recorder import Recorder
 from multitrack_video.models import RecordingStatus
+from tests.conftest import wait_until
 
 FAKE = str(Path(__file__).parent / "fake_ffmpeg.py")
 
@@ -21,7 +22,7 @@ async def test_start_then_stop_writes_file(tmp_path):
     watcher = asyncio.create_task(rec.wait_exit())
     await rec.start()
     assert rec.status is RecordingStatus.RECORDING
-    await asyncio.sleep(0.1)
+    assert await wait_until(out.exists)
     await rec.stop()
     await watcher
     assert rec.status is RecordingStatus.IDLE
@@ -33,8 +34,7 @@ async def test_elapsed_advances(tmp_path):
     rec = Recorder(_cmd(out), out)
     watcher = asyncio.create_task(rec.wait_exit())
     await rec.start()
-    await asyncio.sleep(0.1)
-    assert rec.elapsed() > 0
+    assert await wait_until(lambda: rec.elapsed() > 0)
     await rec.stop()
     await watcher
 

@@ -56,8 +56,12 @@ async def test_monitor_emits_added_and_removed():
         on_removed=removed.append,
         interval=0.01,
     )
+    from tests.conftest import wait_until
+
     task = asyncio.create_task(monitor.run())
-    await asyncio.sleep(0.1)
+    await wait_until(
+        lambda: "A" in added and "B" in added and "A" in removed
+    )
     monitor.stop()
     await task
 

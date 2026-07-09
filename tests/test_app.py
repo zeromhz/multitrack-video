@@ -38,21 +38,13 @@ import pytest
 
 from multitrack_video.app import MultitrackApp
 from multitrack_video.models import RecordingStatus
-from tests.conftest import FakeBackend
+from tests.conftest import FakeBackend, wait_until
 
 FAKE = str(Path(__file__).parent / "fake_ffmpeg.py")
 
 
-async def _wait_until(predicate, timeout=3.0, interval=0.02):
-    """Poll `predicate` until true or `timeout`, avoiding fixed-sleep flakiness."""
-    import time
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        await asyncio.sleep(interval)
-    return predicate()
+def _cameras_ready(app):
+    return "Cam A" in app.manager.cameras and "Cam B" in app.manager.cameras
 
 
 def make_app(tmp_path):
@@ -70,7 +62,7 @@ async def test_app_applies_saved_resolution_on_camera_add(tmp_path):
     save_resolution(settings, "Cam A", Resolution(1280, 720))
     app = make_app(tmp_path)
     async with app.run_test():
-        await asyncio.sleep(0.1)
+        assert await wait_until(lambda: _cameras_ready(app))
         assert app.manager.cameras["Cam A"].resolution == Resolution(1280, 720)
         # A camera with no saved setting keeps the native default.
         assert app.manager.cameras["Cam B"].resolution is None
@@ -82,7 +74,7 @@ async def test_app_apply_resolution_persists(tmp_path):
 
     app = make_app(tmp_path)
     async with app.run_test():
-        await asyncio.sleep(0.1)
+        assert await wait_until(lambda: _cameras_ready(app))
         app._apply_resolution("Cam A", Resolution(1920, 1080))
         assert app.manager.cameras["Cam A"].resolution == Resolution(1920, 1080)
         assert load_resolutions(app.settings_path) == {"Cam A": Resolution(1920, 1080)}
@@ -100,7 +92,7 @@ async def test_app_title(tmp_path):
 async def test_app_populates_camera_rows(tmp_path):
     app = make_app(tmp_path)
     async with app.run_test() as pilot:
-        await asyncio.sleep(0.1)  # allow one monitor poll
+        assert await wait_until(lambda: _cameras_ready(app))
         assert "Cam A" in app.manager.cameras
         assert "Cam B" in app.manager.cameras
 
@@ -108,14 +100,16 @@ async def test_app_populates_camera_rows(tmp_path):
 async def test_app_start_key_records_selected(tmp_path):
     app = make_app(tmp_path)
     async with app.run_test() as pilot:
-        await asyncio.sleep(0.1)
+        assert await wait_until(lambda: _cameras_ready(app))
         app.selected_camera = "Cam A"
         await pilot.press("s")
-        await asyncio.sleep(0.1)
-        assert app.manager.cameras["Cam A"].status is RecordingStatus.RECORDING
+        assert await wait_until(
+            lambda: app.manager.cameras["Cam A"].status is RecordingStatus.RECORDING
+        )
         await pilot.press("x")
-        await asyncio.sleep(0.1)
-        assert app.manager.cameras["Cam A"].status is RecordingStatus.IDLE
+        assert await wait_until(
+            lambda: app.manager.cameras["Cam A"].status is RecordingStatus.IDLE
+        )
 
 
 from multitrack_video.app import looks_like_permission_error
@@ -130,16 +124,19 @@ def test_permission_error_detection():
 async def test_selection_survives_table_refresh(tmp_path):
     app = make_app(tmp_path)
     async with app.run_test() as pilot:
-        await asyncio.sleep(0.1)
+        assert await wait_until(lambda: _cameras_ready(app))
         await pilot.press("down")     # select the 2nd camera (Cam B)
-        await asyncio.sleep(0.7)       # wait past a 0.5s refresh cycle
+        await asyncio.sleep(0.7)       # deliberately wait past a 0.5s refresh cycle
         assert app.selected_camera == "Cam B"
         await pilot.press("s")
-        await asyncio.sleep(0.1)
-        assert app.manager.cameras["Cam B"].status is RecordingStatus.RECORDING
+        assert await wait_until(
+            lambda: app.manager.cameras["Cam B"].status is RecordingStatus.RECORDING
+        )
         assert app.manager.cameras["Cam A"].status is RecordingStatus.IDLE
         await pilot.press("x")
-        await asyncio.sleep(0.1)
+        assert await wait_until(
+            lambda: app.manager.cameras["Cam B"].status is RecordingStatus.IDLE
+        )
 
 
 async def test_app_watchdog_surfaces_stalled_recording(tmp_path, monkeypatch):
@@ -148,10 +145,10 @@ async def test_app_watchdog_surfaces_stalled_recording(tmp_path, monkeypatch):
     app.watchdog_grace = 0.0
     app.watchdog_interval = 0.05
     async with app.run_test() as pilot:
-        await asyncio.sleep(0.1)
+        assert await wait_until(lambda: "Cam A" in app.manager.cameras)
         app.selected_camera = "Cam A"
         await pilot.press("s")
-        flagged = await _wait_until(
+        flagged = await wait_until(
             lambda: app.manager.cameras["Cam A"].status is RecordingStatus.ERROR
         )
         assert flagged
