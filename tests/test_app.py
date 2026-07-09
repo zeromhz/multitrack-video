@@ -46,7 +46,37 @@ FAKE = str(Path(__file__).parent / "fake_ffmpeg.py")
 def make_app(tmp_path):
     app = MultitrackApp(output_dir=tmp_path / "recordings", backend=FakeBackend())
     app.manager_ffmpeg_bin = [sys.executable, FAKE]
+    app.settings_path = tmp_path / "settings.json"  # keep tests off the real config
     return app
+
+
+async def test_app_applies_saved_resolution_on_camera_add(tmp_path):
+    from multitrack_video.models import Resolution
+    from multitrack_video.settings_store import save_resolution
+
+    settings = tmp_path / "settings.json"
+    save_resolution(settings, "Cam A", Resolution(1280, 720))
+    app = make_app(tmp_path)
+    async with app.run_test():
+        await asyncio.sleep(0.1)
+        assert app.manager.cameras["Cam A"].resolution == Resolution(1280, 720)
+        # A camera with no saved setting keeps the native default.
+        assert app.manager.cameras["Cam B"].resolution is None
+
+
+async def test_app_apply_resolution_persists(tmp_path):
+    from multitrack_video.models import Resolution
+    from multitrack_video.settings_store import load_resolutions
+
+    app = make_app(tmp_path)
+    async with app.run_test():
+        await asyncio.sleep(0.1)
+        app._apply_resolution("Cam A", Resolution(1920, 1080))
+        assert app.manager.cameras["Cam A"].resolution == Resolution(1920, 1080)
+        assert load_resolutions(app.settings_path) == {"Cam A": Resolution(1920, 1080)}
+        # Choosing "default" clears the persisted entry.
+        app._apply_resolution("Cam A", None)
+        assert load_resolutions(app.settings_path) == {}
 
 
 async def test_app_title(tmp_path):

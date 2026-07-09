@@ -50,7 +50,9 @@ never grows and flags the camera as an error with guidance to check access.
 - Recordings are written as `<camera-name>_<YYYYMMDD-HHMMSS>.mkv`. MKV is used
   because it survives an abrupt disconnect or crash without corrupting the file.
 - Resolution defaults to the camera's native mode; pick a specific resolution
-  per camera with `c`.
+  per camera with `c`. Your choice is remembered per camera across launches in
+  `~/.config/multitrack-video/settings.json` (override the location with the
+  `XDG_CONFIG_HOME` environment variable).
 
 ## Architecture
 

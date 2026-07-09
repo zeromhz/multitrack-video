@@ -8,9 +8,10 @@ from textual.widgets import DataTable, Footer, Header, Static
 from .backends import select_backend
 from .backends.base import CaptureBackend
 from .manager import RecordingManager
-from .models import RecordingStatus
+from .models import RecordingStatus, Resolution
 from .monitor import DeviceMonitor
 from .settings_screen import ResolutionScreen
+from .settings_store import default_settings_path, load_resolutions, save_resolution
 
 _STATUS_LABEL = {
     RecordingStatus.IDLE: "idle",
@@ -63,9 +64,11 @@ class MultitrackApp(App):
         self.manager_ffmpeg_bin: list[str] | str = "ffmpeg"
         self.watchdog_interval: float = 1.0
         self.watchdog_grace: float = 8.0
+        self.settings_path: Path | None = None
         self.manager: RecordingManager | None = None
         self.monitor: DeviceMonitor | None = None
         self.selected_camera: str | None = None
+        self._saved_resolutions: dict[str, Resolution] = {}
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -76,6 +79,8 @@ class MultitrackApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
+        self._settings_path = self.settings_path or default_settings_path()
+        self._saved_resolutions = load_resolutions(self._settings_path)
         self.manager = RecordingManager(
             self._backend, self._output_dir, ffmpeg_bin=self.manager_ffmpeg_bin
         )
@@ -104,10 +109,25 @@ class MultitrackApp(App):
 
     def _on_camera_added(self, name: str) -> None:
         self.manager.add_camera(name)
+        saved = self._saved_resolutions.get(name)
+        if saved is not None:
+            self.manager.cameras[name].resolution = saved
         if self.selected_camera is None:
             self.selected_camera = name
         self._refresh_table()
         self._set_status(f"Connected: {name}")
+
+    def _apply_resolution(self, name: str, resolution: Resolution | None) -> None:
+        """Set a camera's resolution and persist the choice across launches."""
+        cam = self.manager.cameras.get(name)
+        if cam is None:
+            return
+        cam.resolution = resolution
+        if resolution is None:
+            self._saved_resolutions.pop(name, None)
+        else:
+            self._saved_resolutions[name] = resolution
+        save_resolution(self._settings_path, name, resolution)
 
     def _on_camera_removed(self, name: str) -> None:
         self.manager.remove_camera(name)
@@ -203,7 +223,7 @@ class MultitrackApp(App):
         def _apply(result) -> None:
             changed, resolution = result
             if changed:
-                cam.resolution = resolution
+                self._apply_resolution(name, resolution)
 
         await self.push_screen(ResolutionScreen(cam), _apply)
 
