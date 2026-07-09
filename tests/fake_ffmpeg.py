@@ -4,6 +4,10 @@
 Env controls:
   FAKE_FFMPEG_FAIL=1        -> write an error to stderr and exit 1 immediately.
   FAKE_FFMPEG_DURATION=<s>  -> run for <s> seconds then exit 0 (natural end).
+  FAKE_FFMPEG_STALL=1       -> run (responsive to signals) but never create or
+                              write the output file, simulating a device that
+                              opens but delivers no frames (e.g. a silent macOS
+                              camera-permission block).
 Otherwise: run until SIGINT/SIGTERM, then exit 0.
 The output file is always the final command-line argument.
 """
@@ -30,6 +34,14 @@ def main() -> None:
 
     duration = os.environ.get("FAKE_FFMPEG_DURATION")
     deadline = time.time() + float(duration) if duration else None
+
+    if os.environ.get("FAKE_FFMPEG_STALL") == "1":
+        # Never touch the output file — mimic a capture that produces no frames.
+        while running["go"]:
+            if deadline is not None and time.time() >= deadline:
+                break
+            time.sleep(0.02)
+        sys.exit(0)
 
     with open(output, "wb") as handle:
         handle.write(b"FAKE-MKV\n")

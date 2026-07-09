@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +27,15 @@ class RecordingManager:
         self._recorders: dict[str, Recorder] = {}
         self._watchers: dict[str, asyncio.Task] = {}
         self._background: set[asyncio.Task] = set()
+        # Per-camera (last_output_size, monotonic time it last grew) for the
+        # stalled-recording watchdog.
+        self._progress: dict[str, tuple[int, float]] = {}
+        self._watchdog_stop = asyncio.Event()
+
+    _STALL_MESSAGE = (
+        "no frames captured — check Camera access in "
+        "System Settings → Privacy & Security"
+    )
 
     def _spawn(self, coro) -> asyncio.Task:
         """Create a tracked background task so it is not GC'd and can be awaited."""
@@ -97,6 +107,7 @@ class RecordingManager:
             return
 
         self._recorders[name] = recorder
+        self._progress[name] = (0, time.monotonic())
         cam.status = RecordingStatus.RECORDING
         cam.last_output = str(out)
         cam.last_error = None
@@ -111,6 +122,7 @@ class RecordingManager:
                 cam.last_error = recorder.error
         self._recorders.pop(name, None)
         self._watchers.pop(name, None)
+        self._progress.pop(name, None)
 
     def elapsed(self, name: str) -> float | None:
         recorder = self._recorders.get(name)
@@ -156,6 +168,52 @@ class RecordingManager:
         )
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
+
+    # -- stalled-recording watchdog -------------------------------------------
+
+    async def check_stalls(self, grace: float = 3.0) -> None:
+        """Flag any recording whose output file has not grown for `grace` seconds.
+
+        This catches captures that appear to be recording but produce no data —
+        most notably a silent macOS camera-permission block, where ffmpeg opens
+        the device and negotiates formats but never delivers frames, so the file
+        is never created or written.
+        """
+        now = time.monotonic()
+        for name in list(self._recorders.keys()):
+            if name not in self._recorders:
+                continue
+            try:
+                size = self._recorders[name].output_path.stat().st_size
+            except OSError:
+                size = 0
+            last_size, last_growth = self._progress.get(name, (0, now))
+            if size > last_size:
+                self._progress[name] = (size, now)
+                continue
+            if now - last_growth > grace:
+                await self.stop_camera(name)  # awaits the watcher; _watch runs
+                cam = self.cameras.get(name)
+                if cam is not None:
+                    cam.status = RecordingStatus.ERROR
+                    cam.last_error = self._STALL_MESSAGE
+                self._progress.pop(name, None)
+
+    async def run_watchdog(self, interval: float = 1.0, grace: float = 3.0) -> None:
+        """Periodically run `check_stalls` until `stop_watchdog` is called."""
+        self._watchdog_stop.clear()
+        while not self._watchdog_stop.is_set():
+            try:
+                await self.check_stalls(grace)
+            except Exception:  # a watchdog must never crash the app
+                pass
+            try:
+                await asyncio.wait_for(self._watchdog_stop.wait(), timeout=interval)
+            except asyncio.TimeoutError:
+                pass
+
+    def stop_watchdog(self) -> None:
+        self._watchdog_stop.set()
 
     async def load_modes(self, name: str) -> None:
         cam = self.cameras.get(name)

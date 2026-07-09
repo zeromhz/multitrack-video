@@ -52,6 +52,8 @@ class MultitrackApp(App):
         self._output_dir = Path(output_dir)
         # Overridable by tests before mount:
         self.manager_ffmpeg_bin: list[str] | str = "ffmpeg"
+        self.watchdog_interval: float = 1.0
+        self.watchdog_grace: float = 3.0
         self.manager: RecordingManager | None = None
         self.monitor: DeviceMonitor | None = None
         self.selected_camera: str | None = None
@@ -75,6 +77,13 @@ class MultitrackApp(App):
             interval=2.0,
         )
         self.run_worker(self.monitor.run(), exclusive=False, name="monitor")
+        self.run_worker(
+            self.manager.run_watchdog(
+                interval=self.watchdog_interval, grace=self.watchdog_grace
+            ),
+            exclusive=False,
+            name="watchdog",
+        )
         self.set_interval(0.5, self._refresh_table)
         self.query_one("#cameras", DataTable).focus()
 
@@ -194,5 +203,6 @@ class MultitrackApp(App):
         if self.monitor:
             self.monitor.stop()
         if self.manager:
+            self.manager.stop_watchdog()
             await self.manager.stop_all()
         self.exit()

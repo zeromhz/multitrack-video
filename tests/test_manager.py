@@ -129,3 +129,37 @@ async def test_stop_all_stops_every_recorder(tmp_path):
     assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
     assert mgr.cameras["Cam B"].status is RecordingStatus.IDLE
     assert mgr._recorders == {}
+
+
+async def test_watchdog_flags_stalled_recording(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_STALL", "1")  # ffmpeg produces no output file
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await asyncio.sleep(0.05)
+    await mgr.check_stalls(grace=0.0)  # grace 0 -> flag immediately since nothing grew
+    assert mgr.cameras["Cam A"].status is RecordingStatus.ERROR
+    assert "Camera access" in mgr.cameras["Cam A"].last_error
+    assert "Cam A" not in mgr._recorders
+
+
+async def test_watchdog_ignores_healthy_recording(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.1)  # fake ffmpeg writes frames -> file grows
+    await mgr.check_stalls(grace=0.0)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await mgr.stop_camera("Cam A")
+
+
+async def test_watchdog_ignores_recent_recording_within_grace(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_STALL", "1")
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    # Even though nothing is being written, a generous grace must not flag it yet.
+    await mgr.check_stalls(grace=3.0)
+    assert mgr.cameras["Cam A"].status is RecordingStatus.RECORDING
+    await mgr.stop_camera("Cam A")

@@ -77,3 +77,17 @@ async def test_selection_survives_table_refresh(tmp_path):
         assert app.manager.cameras["Cam A"].status is RecordingStatus.IDLE
         await pilot.press("x")
         await asyncio.sleep(0.1)
+
+
+async def test_app_watchdog_surfaces_stalled_recording(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_STALL", "1")  # capture produces no file
+    app = make_app(tmp_path)
+    app.watchdog_grace = 0.0
+    app.watchdog_interval = 0.05
+    async with app.run_test() as pilot:
+        await asyncio.sleep(0.1)
+        app.selected_camera = "Cam A"
+        await pilot.press("s")
+        await asyncio.sleep(0.3)  # let the watchdog worker run a few times
+        assert app.manager.cameras["Cam A"].status is RecordingStatus.ERROR
+        assert "Camera access" in app.manager.cameras["Cam A"].last_error

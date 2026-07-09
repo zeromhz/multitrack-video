@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import time
@@ -24,3 +25,16 @@ def test_fake_runs_until_signal(tmp_path):
     proc.send_signal(subprocess.signal.SIGINT)
     assert proc.wait(timeout=5) == 0
     assert out.exists() and out.read_bytes().startswith(b"FAKE-MKV")
+
+
+def test_fake_stall_writes_no_file(tmp_path):
+    out = tmp_path / "z.mkv"
+    proc = subprocess.Popen(
+        [sys.executable, FAKE, str(out)],
+        env={**os.environ, "FAKE_FFMPEG_STALL": "1"},
+    )
+    time.sleep(0.2)
+    assert not out.exists()  # never created while "recording"
+    proc.send_signal(subprocess.signal.SIGINT)
+    assert proc.wait(timeout=5) == 0
+    assert not out.exists()

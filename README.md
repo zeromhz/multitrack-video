@@ -26,6 +26,9 @@ python3 -m venv .venv
 On first launch macOS prompts for **Camera** and **Microphone** access. If you
 miss the prompt (or capture silently fails to produce a file), grant access in
 **System Settings → Privacy & Security → Camera / Microphone**, then relaunch.
+macOS sometimes blocks a denied camera *silently* (no error), so a recording can
+appear to run while producing nothing; a watchdog detects an output file that
+never grows and flags the camera as an error with guidance to check access.
 
 ## Controls
 
