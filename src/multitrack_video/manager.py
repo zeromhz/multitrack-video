@@ -25,6 +25,14 @@ class RecordingManager:
         self.cameras: dict[str, CameraState] = {}
         self._recorders: dict[str, Recorder] = {}
         self._watchers: dict[str, asyncio.Task] = {}
+        self._background: set[asyncio.Task] = set()
+
+    def _spawn(self, coro) -> asyncio.Task:
+        """Create a tracked background task so it is not GC'd and can be awaited."""
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+        return task
 
     # -- camera set management ------------------------------------------------
 
@@ -39,9 +47,14 @@ class RecordingManager:
         cam = self.cameras.get(name)
         if cam is None:
             return
-        if name in self._recorders:
+        recorder = self._recorders.get(name)
+        if recorder is not None:
             cam.status = RecordingStatus.DISCONNECTED
-            asyncio.create_task(self._recorders[name].stop())
+            self._spawn(self._stop_instance(name, recorder))
+        elif cam.status is RecordingStatus.ERROR:
+            # Camera crashed (e.g. on unplug) before we polled the disconnect;
+            # preserve the diagnostic as DISCONNECTED rather than dropping it.
+            cam.status = RecordingStatus.DISCONNECTED
         else:
             self.cameras.pop(name, None)
 
@@ -53,10 +66,12 @@ class RecordingManager:
             return
 
         devices = await asyncio.to_thread(self.backend.list_devices)
+        if self.cameras.get(name) is not cam or not cam.enabled:
+            return  # camera removed/disabled while we were listing devices
+
         video = [d for d in devices if d.kind is DeviceKind.VIDEO]
         audio = [d for d in devices if d.kind is DeviceKind.AUDIO]
-        mapping = dict(disambiguate(video))
-        device = mapping.get(name)
+        device = dict(disambiguate(video)).get(name)
         if device is None:
             cam.status = RecordingStatus.ERROR
             cam.last_error = "device not found"
@@ -71,17 +86,20 @@ class RecordingManager:
         assembled = assemble_command(
             input_args, str(out), audio_device is not None, ffmpeg=self._ffmpeg_bin[0]
         )
-        # assembled[0] is the ffmpeg binary token; replace it with the full
-        # (possibly multi-token) ffmpeg_bin prefix, e.g. [python, fake_ffmpeg.py].
         command = [*self._ffmpeg_bin, *assembled[1:]]
 
         recorder = Recorder(command, out)
         await recorder.start()
+        if self.cameras.get(name) is not cam or not cam.enabled:
+            # camera removed/disabled during startup — don't orphan the recorder
+            await recorder.stop()
+            return
+
         self._recorders[name] = recorder
         cam.status = RecordingStatus.RECORDING
         cam.last_output = str(out)
         cam.last_error = None
-        self._watchers[name] = asyncio.create_task(self._watch(name, recorder))
+        self._watchers[name] = self._spawn(self._watch(name, recorder))
 
     async def _watch(self, name: str, recorder: Recorder) -> None:
         await recorder.wait_exit()
@@ -92,6 +110,12 @@ class RecordingManager:
                 cam.last_error = recorder.error
         self._recorders.pop(name, None)
         self._watchers.pop(name, None)
+
+    async def _stop_instance(self, name: str, recorder: Recorder) -> None:
+        # Only stop if this exact recorder is still the active one for the camera,
+        # so a superseding start is never torn down by a stale stop.
+        if self._recorders.get(name) is recorder:
+            await self.stop_camera(name)
 
     async def stop_camera(self, name: str) -> None:
         recorder = self._recorders.get(name)
@@ -111,8 +135,10 @@ class RecordingManager:
         if cam is None:
             return
         cam.enabled = not cam.enabled
-        if not cam.enabled and name in self._recorders:
-            asyncio.create_task(self.stop_camera(name))
+        if not cam.enabled:
+            recorder = self._recorders.get(name)
+            if recorder is not None:
+                self._spawn(self._stop_instance(name, recorder))
 
     async def start_all(self) -> None:
         for name, cam in list(self.cameras.items()):
@@ -120,8 +146,11 @@ class RecordingManager:
                 await self.start_camera(name)
 
     async def stop_all(self) -> None:
-        for name in list(self._recorders.keys()):
-            await self.stop_camera(name)
+        await asyncio.gather(
+            *(self.stop_camera(n) for n in list(self._recorders.keys()))
+        )
+        if self._background:
+            await asyncio.gather(*list(self._background), return_exceptions=True)
 
     async def load_modes(self, name: str) -> None:
         cam = self.cameras.get(name)

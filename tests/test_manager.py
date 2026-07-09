@@ -78,3 +78,54 @@ async def test_load_modes_populates_supported(tmp_path):
     mgr.add_camera("Cam A")
     await mgr.load_modes("Cam A")
     assert Resolution(1280, 720) in mgr.cameras["Cam A"].supported_modes
+
+
+class DelayedBackend(FakeBackend):
+    """FakeBackend whose list_devices blocks, to force await interleavings."""
+
+    def __init__(self, delay: float = 0.1, **kwargs):
+        super().__init__(**kwargs)
+        self._delay = delay
+
+    def list_devices(self):
+        import time
+        time.sleep(self._delay)
+        return super().list_devices()
+
+
+async def test_remove_during_start_leaves_no_orphan(tmp_path):
+    mgr = make_manager(tmp_path, DelayedBackend(delay=0.1))
+    mgr.add_camera("Cam A")
+    task = asyncio.create_task(mgr.start_camera("Cam A"))
+    await asyncio.sleep(0.03)          # start_camera now blocked in list_devices
+    mgr.remove_camera("Cam A")         # idle camera -> dropped
+    await task
+    await asyncio.sleep(0.05)
+    assert "Cam A" not in mgr.cameras
+    assert "Cam A" not in mgr._recorders   # no orphaned recorder
+    assert "Cam A" not in mgr._watchers
+
+
+async def test_disconnect_after_crash_marks_disconnected(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FFMPEG_FAIL", "1")
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    await mgr.start_camera("Cam A")
+    await asyncio.sleep(0.3)            # ffmpeg fails immediately; _watch sets ERROR
+    assert mgr.cameras["Cam A"].status is RecordingStatus.ERROR
+    mgr.remove_camera("Cam A")         # disconnect noticed late by the monitor
+    assert mgr.cameras["Cam A"].status is RecordingStatus.DISCONNECTED
+    assert "Cam A" in mgr.cameras
+
+
+async def test_stop_all_stops_every_recorder(tmp_path):
+    mgr = make_manager(tmp_path)
+    mgr.add_camera("Cam A")
+    mgr.add_camera("Cam B")
+    await mgr.start_camera("Cam A")
+    await mgr.start_camera("Cam B")
+    await asyncio.sleep(0.05)
+    await mgr.stop_all()
+    assert mgr.cameras["Cam A"].status is RecordingStatus.IDLE
+    assert mgr.cameras["Cam B"].status is RecordingStatus.IDLE
+    assert mgr._recorders == {}
