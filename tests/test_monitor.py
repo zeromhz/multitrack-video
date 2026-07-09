@@ -25,3 +25,41 @@ def test_diff_cameras_added_and_removed():
     added, removed = diff_cameras({"A", "B"}, {"B", "C"})
     assert added == {"C"}
     assert removed == {"A"}
+
+
+import asyncio
+
+import pytest
+
+from multitrack_video.monitor import DeviceMonitor
+
+
+class ScriptedBackend:
+    """Yields a new device-name set on each list_devices() call."""
+
+    def __init__(self, frames):
+        self._frames = list(frames)
+        self._i = 0
+
+    def list_devices(self):
+        frame = self._frames[min(self._i, len(self._frames) - 1)]
+        self._i += 1
+        return [_v(name, idx) for idx, name in enumerate(frame)]
+
+
+async def test_monitor_emits_added_and_removed():
+    backend = ScriptedBackend([["A"], ["A", "B"], ["B"]])
+    added, removed = [], []
+    monitor = DeviceMonitor(
+        backend,
+        on_added=added.append,
+        on_removed=removed.append,
+        interval=0.01,
+    )
+    task = asyncio.create_task(monitor.run())
+    await asyncio.sleep(0.1)
+    monitor.stop()
+    await task
+
+    assert "A" in added and "B" in added
+    assert "A" in removed
