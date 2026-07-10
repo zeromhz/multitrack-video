@@ -1,8 +1,41 @@
 # multitrack-video
 
-A macOS command-line TUI that records H.264 video (CRF 18) — plus each camera's
-matched audio (AAC) — from multiple cameras at once, with live
-connect/disconnect handling.
+Record every camera plugged into your Mac at once — each to its own file — from
+one small terminal app.
+
+It's a keyboard-driven TUI that discovers all connected cameras (built-in, USB,
+and Continuity Camera), lets you start and stop each one independently, and
+reacts live as cameras are plugged in or unplugged mid-session. Each recording is
+an independent H.264 (CRF 18) capture with the camera's matched audio (AAC),
+written to a fragmented `.mov` that previews in Finder and survives an abrupt
+disconnect without corrupting.
+
+## What it's good for
+
+Any time you need **several camera angles captured simultaneously to separate,
+editable files** — without the cost or complexity of a full production switcher:
+
+- **Interviews & podcasts** — a camera on each speaker, plus a wide shot, all
+  started together and grouped in one session folder for editing.
+- **Tutorials & demos** — a face cam alongside an overhead/desk cam (or an iPhone
+  as a Continuity Camera) so you can cut between angles in post.
+- **Workshops, labs & research** — record multiple subjects, stations, or
+  viewpoints at once for later review, with clips grouped per session.
+- **Makerspaces / multi-webcam rigs** — drive a bank of USB cameras from one
+  place; add or remove cameras on the fly and the app keeps up.
+- **Events & performances** — capture several fixed angles unattended; if a
+  camera is bumped loose, its file is preserved and the rest keep rolling.
+
+Because each camera records to its own file (rather than a pre-composited grid),
+you keep full-resolution footage from every angle to edit however you like.
+
+### What it is not
+
+- Not a live switcher, streamer, or compositor — it records to disk; it doesn't
+  mix, overlay, or broadcast.
+- No in-terminal video preview (use Finder / QuickLook on the `.mov` files).
+- macOS only for now (the capture layer is abstracted so Linux/Windows backends
+  could be added later).
 
 ## Requirements
 
