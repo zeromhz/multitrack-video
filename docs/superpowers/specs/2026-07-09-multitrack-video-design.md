@@ -195,4 +195,4 @@ Subprocess and UI behavior is integration-tested with a **fake ffmpeg** stub scr
 
 - Optional per-camera framerate selection (currently fixed at 30).
 - Persisting the per-camera **enabled** flag across launches (resolution persistence is done — see *Resolution Selection*).
-- Additional `CaptureBackend` implementations: Linux `v4l2` and Windows `dshow`. The v1 interface is designed to accommodate these; adding one should require only a new backend class plus its device-list/mode parsers, with no changes to the UI, `DeviceMonitor`, `RecordingManager`, or the shared encoding/output builder.
+- **Linux `v4l2` backend is now implemented** (video via v4l2, audio via PulseAudio/PipeWire) — see [`2026-07-10-linux-v4l2-backend-design.md`](2026-07-10-linux-v4l2-backend-design.md). As designed, it required only a new backend class plus its parsers and one `select_backend()` branch, with no changes to the UI, `DeviceMonitor`, `RecordingManager`, or the shared encoding/output builder. A Windows `dshow` backend remains future work.

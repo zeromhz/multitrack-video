@@ -1,10 +1,11 @@
 # multitrack-video
 
-Record every camera plugged into your Mac at once — each to its own file — from
-one small terminal app.
+Record every camera plugged into your computer at once — each to its own file —
+from one small terminal app. Runs on macOS and Linux.
 
 It's a keyboard-driven TUI that discovers all connected cameras (built-in, USB,
-and Continuity Camera), lets you start and stop each one independently, and
+and — on macOS — Continuity Camera), lets you start and stop each one
+independently, and
 reacts live as cameras are plugged in or unplugged mid-session. Each recording is
 an independent H.264 (CRF 18) capture with the camera's matched audio (AAC),
 written to a fragmented `.mov` that previews in Finder and survives an abrupt
@@ -34,14 +35,25 @@ you keep full-resolution footage from every angle to edit however you like.
 - Not a live switcher, streamer, or compositor — it records to disk; it doesn't
   mix, overlay, or broadcast.
 - No in-terminal video preview (use Finder / QuickLook on the `.mov` files).
-- macOS only for now (the capture layer is abstracted so Linux/Windows backends
-  could be added later).
+- macOS and Linux are supported; Windows is future work (the capture layer is
+  abstracted behind a backend interface).
 
 ## Requirements
 
-- macOS
-- `ffmpeg` on your `PATH` (`brew install ffmpeg`)
 - Python 3.11+
+- `ffmpeg` on your `PATH`
+
+**macOS** — capture via AVFoundation:
+
+- `brew install ffmpeg`
+
+**Linux** — capture via v4l2 (video) + PulseAudio/PipeWire (audio):
+
+- `ffmpeg` built with `v4l2` and `pulse` input support (standard on desktop builds)
+- `v4l-utils` for device/resolution discovery — `sudo apt install v4l-utils`
+- PulseAudio or PipeWire running (provides `pactl`), for audio capture
+
+The right backend is selected automatically for your platform.
 
 ## Install
 
@@ -101,9 +113,10 @@ never grows and flags the camera as an error with guidance to check access.
 
 ## Architecture
 
-Platform-specific capture lives behind a `CaptureBackend` interface, so
-`AVFoundationBackend` (macOS) is the first of several possible backends
-(Linux `v4l2` / Windows `dshow` are future work). See
+Platform-specific capture lives behind a `CaptureBackend` interface:
+`AVFoundationBackend` (macOS) and `V4l2Backend` (Linux, v4l2 + PulseAudio/PipeWire)
+implement it, and `select_backend()` picks the right one per platform. A Windows
+`dshow` backend could be added the same way. See
 [`docs/superpowers/specs/2026-07-09-multitrack-video-design.md`](docs/superpowers/specs/2026-07-09-multitrack-video-design.md)
 for the full design and
 [`docs/superpowers/plans/2026-07-09-multitrack-video.md`](docs/superpowers/plans/2026-07-09-multitrack-video.md)

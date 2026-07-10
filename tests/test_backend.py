@@ -102,6 +102,6 @@ def test_select_backend_returns_avfoundation_on_darwin(monkeypatch):
 
 
 def test_select_backend_unsupported_platform(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "win32")  # dshow backend not implemented yet
     with pytest.raises(NotImplementedError):
         select_backend()

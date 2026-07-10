@@ -1,7 +1,7 @@
 # Linux `v4l2` Capture Backend — Design
 
 **Date:** 2026-07-10
-**Status:** Approved (design)
+**Status:** Implemented (parsers/backend done and unit-tested on macOS; awaiting real-hardware verification on Linux — see *Testing & the macOS-constraint hand-off*)
 
 ## Overview
 

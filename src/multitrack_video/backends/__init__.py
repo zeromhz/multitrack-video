@@ -10,4 +10,8 @@ def select_backend() -> CaptureBackend:
         from .avfoundation import AVFoundationBackend
 
         return AVFoundationBackend()
+    if sys.platform.startswith("linux"):
+        from .v4l2 import V4l2Backend
+
+        return V4l2Backend()
     raise NotImplementedError(f"No capture backend for platform {sys.platform!r}")
