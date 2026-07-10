@@ -16,6 +16,9 @@
 >   session) in a small JSON settings file. See *Resolution Selection*.
 > - **"Start all" opens a session folder** (`recordings/session_<timestamp>/`) that
 >   groups every recording made until "Stop all". See *Output & Directory*.
+> - **Container changed from MKV to fragmented MOV** (`.mov`) so recordings preview
+>   in Finder / QuickLook, while keeping crash/disconnect resilience. See *ffmpeg
+>   Command*. (The original design and several sections below referenced MKV.)
 > - Minor UI: the header title is "Multitrack Video Recorder", and a disabled
 >   camera's status column reads `disabled`.
 >
@@ -29,7 +32,7 @@ A command-line, full-screen TUI application (Python + [Textual](https://textual.
 ### Goals
 
 - Discover all cameras on the machine, regardless of connection type (built-in, USB, Continuity Camera).
-- Record H.264 video at **CRF 18** to MKV files, one file per recording session per camera.
+- Record H.264 video at **CRF 18** to **fragmented MOV** files, one file per recording session per camera.
 - Start and stop recordings independently, at any time, while the app runs.
 - Detect newly connected cameras and make them available for recording.
 - Detect disconnected cameras and stop their recordings, preserving the captured file.
@@ -63,7 +66,7 @@ An abstract interface that isolates everything platform/ffmpeg-input specific. C
 - `resolve_address(camera) -> str` — produce the current input specifier ffmpeg needs (e.g. avfoundation's `"<vidIdx>:<audIdx>"`, v4l2's `/dev/videoN`, dshow's `video=Name`), re-resolved fresh at start time.
 - `match_audio(camera, audio_devices) -> Device | None` — backend's heuristic for pairing a camera with its audio input.
 - `probe_supported_modes(camera) -> list[Resolution]` — backend-specific way to discover supported resolutions.
-- `build_input_args(camera, resolution, framerate) -> list[str]` — the input-side ffmpeg args (`-f <backend> [-framerate ..] [-video_size ..] -i <address>`). Encoding/output args (libx264, CRF 18, MKV, filename) are **backend-agnostic** and built by a shared command builder.
+- `build_input_args(camera, resolution, framerate) -> list[str]` — the input-side ffmpeg args (`-f <backend> [-framerate ..] [-video_size ..] -i <address>`). Encoding/output args (libx264, CRF 18, fragmented MOV, filename) are **backend-agnostic** and built by a shared command builder.
 - `default_framerate` and any backend-specific defaults.
 
 A `select_backend()` factory chooses the appropriate backend for the current platform at startup (avfoundation on macOS in v1).
@@ -86,7 +89,7 @@ Wraps a single `ffmpeg` subprocess recording one camera. Backend-agnostic: it as
 
 - Builds the full ffmpeg command via `backend.build_input_args(...)` + the shared encoding/output builder, spawns the subprocess, and tracks state: `idle`, `recording`, `error`.
 - Exposes output path and elapsed recording time.
-- Stops the subprocess cleanly (send `q` to ffmpeg stdin / graceful signal) so the MKV is finalized properly.
+- Stops the subprocess cleanly (send `q` to ffmpeg stdin / graceful signal) so the MOV is finalized properly.
 - Detects unexpected subprocess exit (e.g. camera yanked) and reports it to the manager.
 
 ### `RecordingManager`
@@ -125,7 +128,8 @@ ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
        # encoding/output args (shared, backend-agnostic):
        -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p -flush_packets 1 \
        -c:a aac -b:a 192k \
-       "<output>/<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mkv"
+       -movflags +frag_keyframe+empty_moov+default_base_moof \
+       "<output>/<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mov"
 ```
 
 - **Video:** `libx264`, `-crf 18`, `-pix_fmt yuv420p` for broad compatibility. `-preset veryfast` to keep real-time encoding feasible across several simultaneous cameras (tunable).
@@ -133,7 +137,7 @@ ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
 - **Audio:** auto-match the camera's audio device by name from the avfoundation audio list. If a match is found, include it and encode AAC at 192k. If none, omit audio and record video-only (`-i "<vidIdx>"`).
 - **Resolution:** omit `-video_size` to use the camera's default; include `-video_size WxH` when the user has chosen one in settings.
 - **Framerate:** default 30.
-- **Container:** MKV — resilient to abrupt termination, so a yanked camera or crash leaves a file playable up to the last written frame.
+- **Container:** **fragmented MOV** (`-movflags +frag_keyframe+empty_moov+default_base_moof`) — an empty `moov` is written up front and media is stored as independent `moof`/`mdat` fragments as recording proceeds, so a file truncated by an abrupt disconnect or crash stays playable up to the last complete fragment (a plain MOV's `moov` index is only written on clean finalize, leaving an unplayable file on crash). Chosen over MKV so recordings preview in Finder / QuickLook; verified that a hard-killed (SIGKILL) fragmented MOV still decodes cleanly.
 
 ## Resolution Selection (TUI Settings)
 
@@ -163,16 +167,16 @@ ffmpeg -f avfoundation -framerate 30 [-video_size WxH] -i "<vidIdx>:<audIdx>" \
 
 - Default output directory: `./recordings` (relative to the launch directory), created if missing.
 - Overridable at launch via `--output` / `-o DIR`.
-- Filenames: `<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mkv`. Sanitization strips path separators and problematic characters.
+- Filenames: `<sanitized-camera-name>_<YYYYMMDD-HHMMSS>.mov`. Sanitization strips path separators and problematic characters.
 - **Sessions:** pressing **Start all** begins a session and creates a `recordings/session_<YYYYMMDD-HHMMSS>/` subfolder. While the session is active, every recording started — via start-all, an individual `s`, or a reconnected camera — is written into that folder. **Stop all** ends the session; afterwards recordings return to the base output directory. (Individual `stop` does not end a session; individual `start` outside a session writes to the base directory.)
 
 ## Error Handling
 
 - **ffmpeg fails to start** (camera busy, unsupported mode, permission denied): the row shows `error` with the reason; the app does not crash.
-- **Camera unplugged while recording:** ffmpeg exits on its own; the manager marks the recording ended (`disconnected`), and the MKV is preserved. The camera leaves the list (or is marked disconnected) via the monitor diff.
+- **Camera unplugged while recording:** ffmpeg exits on its own; the manager marks the recording ended (`disconnected`), and the MOV is preserved. The camera leaves the list (or is marked disconnected) via the monitor diff.
 - **macOS camera/microphone permission (TCC):** the first `avfoundation` access triggers a system permission prompt. If denied, the app surfaces a clear message directing the user to grant access in System Settings → Privacy & Security → Camera / Microphone.
 - **Silent permission block (stalled recording):** macOS may block a denied camera *silently* — ffmpeg opens the device and negotiates formats but delivers no frames, so no error is returned and the file is never written. A **watchdog** periodically checks each recording's output file; if a recording produces no bytes within a grace window (default 8s) it is flagged `error` with guidance to check Camera access and its recorder is stopped. A recording is considered alive the moment its file has any bytes (normal encoder/muxer buffering plateaus are never treated as stalls).
-- **Graceful shutdown** on `q` / Ctrl+C: every active subprocess is stopped cleanly so all MKV files are finalized before exit.
+- **Graceful shutdown** on `q` / Ctrl+C: every active subprocess is stopped cleanly so all MOV files are finalized before exit.
 
 ## Testing Strategy
 

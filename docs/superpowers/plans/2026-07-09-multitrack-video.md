@@ -7,6 +7,8 @@
 > **Features added after this plan** (not covered by the tasks below; see the shipped source and [`README.md`](../../../README.md)):
 > - **Stalled-recording watchdog** — `RecordingManager.check_stalls`/`run_watchdog`/`stop_watchdog`, driven by the app, flag a recording that produces no output file (silent macOS camera-permission block) as `error`. Paired with **`-flush_packets 1`** in `command.build_output_args` for a real-time liveness signal, and a `FAKE_FFMPEG_STALL`/`FAKE_FFMPEG_HEADER_ONLY` mode in the fake ffmpeg for testing.
 > - **Per-camera resolution persistence** — a new pure `settings_store` module persists chosen resolutions to `~/.config/multitrack-video/settings.json` (honoring `XDG_CONFIG_HOME`); the app loads them on startup and saves on change.
+> - **Container:** recordings are **fragmented MOV** (`.mov`, `-movflags +frag_keyframe+empty_moov+default_base_moof`), not MKV — chosen so files preview in Finder/QuickLook while staying resilient to abrupt truncation. The `.mkv` names in the code snippets below are historical.
+> - **Sessions:** "start all" groups recordings into a `recordings/session_<timestamp>/` folder until "stop all".
 > - **UI:** header title set to "Multitrack Video Recorder"; disabled cameras render as `disabled` in the status column.
 > - **Tests:** timing-sensitive assertions use a shared `wait_until` poll helper (in `conftest.py`) rather than fixed sleeps, so the suite is stable under load.
 

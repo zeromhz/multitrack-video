@@ -14,4 +14,4 @@ def sanitize_name(name: str) -> str:
 
 def output_path(directory: Path, camera_name: str, now: datetime) -> Path:
     stamp = now.strftime("%Y%m%d-%H%M%S")
-    return directory / f"{sanitize_name(camera_name)}_{stamp}.mkv"
+    return directory / f"{sanitize_name(camera_name)}_{stamp}.mov"

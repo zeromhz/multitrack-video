@@ -19,4 +19,4 @@ def test_sanitize_empty_falls_back():
 def test_output_path_format():
     now = datetime(2026, 7, 9, 14, 5, 30)
     p = output_path(Path("/rec"), "FaceTime HD Camera", now)
-    assert p == Path("/rec/FaceTime_HD_Camera_20260709-140530.mkv")
+    assert p == Path("/rec/FaceTime_HD_Camera_20260709-140530.mov")

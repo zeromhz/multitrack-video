@@ -14,6 +14,12 @@ def build_output_args(output_path: str, has_audio: bool) -> list[str]:
     ]
     if has_audio:
         args += ["-c:a", "aac", "-b:a", "192k"]
+    # Fragmented MOV: an empty moov is written up front and media is stored as
+    # independent fragments as recording proceeds, so a file truncated by an
+    # abrupt disconnect or crash stays playable up to the last complete fragment
+    # (a plain MOV only writes its moov index on clean finalize). Also previews
+    # in Finder / QuickLook.
+    args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof"]
     args.append(output_path)
     return args
 

@@ -47,9 +47,12 @@ never grows and flags the camera as an error with guidance to check access.
 - Every camera the system reports is listed — built-in, USB, and Continuity
   Camera are all treated the same.
 - New cameras appear within ~2 seconds of being plugged in. A camera unplugged
-  mid-recording is stopped automatically; its `.mkv` remains playable.
-- Recordings are written as `<camera-name>_<YYYYMMDD-HHMMSS>.mkv`. MKV is used
-  because it survives an abrupt disconnect or crash without corrupting the file.
+  mid-recording is stopped automatically; its `.mov` remains playable.
+- Recordings are written as `<camera-name>_<YYYYMMDD-HHMMSS>.mov` in **fragmented
+  MOV** (H.264/AAC). Fragmentation means a file truncated by an abrupt disconnect
+  or crash stays playable up to the last written fragment (unlike a plain MOV,
+  whose index is only written on a clean stop), and the `.mov` files preview in
+  Finder / QuickLook.
 - **Start all (`a`)** begins a *session*: it creates a `recordings/session_<YYYYMMDD-HHMMSS>/`
   subfolder, and every recording started while the session is active — via start-all,
   an individual `s`, or a reconnected camera — is grouped into it. **Stop all (`X`)**

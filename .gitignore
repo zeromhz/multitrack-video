@@ -1,5 +1,6 @@
 # Recordings output
 recordings/
+*.mov
 *.mkv
 *.mp4
 
